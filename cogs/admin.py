@@ -1,16 +1,15 @@
-"""Administration Slash Commands: /settings, /sync, /system."""
+"""Administration Slash Commands: /sync and /system (unified /settings lives in cogs/setup.py)."""
 
 from __future__ import annotations
 
 from datetime import timedelta
 from typing import TYPE_CHECKING
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
-from app.constants import CHANNEL_TYPES, COLOR_INFO, COLOR_SUCCESS, COLOR_SYSTEM, COLOR_WARNING
+from app.constants import COLOR_INFO, COLOR_SUCCESS, COLOR_SYSTEM, COLOR_WARNING
 from app.health import check_health_heartbeat
 from cogs.permissions import admin_role_check, guild_only_check
 from database.repositories.seo_repo import SEORepository
@@ -23,9 +22,6 @@ if TYPE_CHECKING:
 
 
 class AdminCog(commands.Cog):
-    settings_group = app_commands.Group(
-        name="settings", description="ตั้งค่าระบบ SEO Bot (เฉพาะ Admin)"
-    )
     sync_group = app_commands.Group(
         name="sync", description="สั่งซิงค์ข้อมูล SEO ทันที (เฉพาะ Admin)"
     )
@@ -35,107 +31,6 @@ class AdminCog(commands.Cog):
 
     def __init__(self, bot: MasaruSEOBot) -> None:
         self.bot = bot
-
-    @settings_group.command(name="show", description="แสดงการตั้งค่าปัจจุบัน (ไม่แสดง API Keys)")
-    @admin_role_check()
-    async def settings_show(self, interaction: discord.Interaction) -> None:
-        s = self.bot.settings
-        embed = build_status_embed(
-            "Bot Configuration (Secrets Redacted)",
-            f"Environment: `{s.app_env}` | Timezone: `{s.app_timezone}`",
-            color=COLOR_SYSTEM,
-            fields=[
-                ("Website URL", s.website_url or "ยังไม่ตั้งค่า", False),
-                ("GSC Property / Auth", f"{s.gsc_property or '-'} ({s.gsc_auth_type})", False),
-                (
-                    "Thresholds",
-                    f"Rank Drop: {s.ranking_drop_threshold} | Traffic Drop: {s.traffic_drop_threshold}% | "
-                    f"Low CTR: {s.low_ctr_threshold*100:.2f}% | Min Imp: {s.min_impressions}",
-                    False,
-                ),
-                (
-                    "Budgets & Free Tier",
-                    f"FREE_TIER_ONLY={s.free_tier_only} | Gemini={s.gemini_model} ({s.gemini_daily_request_budget}/day) | "
-                    f"Index Inspection={s.index_inspection_daily_budget}/day",
-                    False,
-                ),
-            ],
-        )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
-
-    @settings_group.command(name="threshold", description="ปรับค่าเกณฑ์ Rule Engine")
-    @admin_role_check()
-    @app_commands.choices(
-        rule_name=[
-            app_commands.Choice(name="ranking_drop", value="ranking_drop"),
-            app_commands.Choice(name="traffic_drop", value="traffic_drop"),
-            app_commands.Choice(name="low_ctr", value="low_ctr"),
-            app_commands.Choice(name="min_impressions", value="min_impressions"),
-        ]
-    )
-    async def settings_threshold(
-        self, interaction: discord.Interaction, rule_name: str, value: float
-    ) -> None:
-        async with self.bot.db.session() as session:
-            repo = SEORepository(session)
-            website = await repo.get_primary_website()
-            if website is None:
-                await interaction.response.send_message("ยังไม่ได้ตั้งค่าเว็บไซต์", ephemeral=True)
-                return
-            await repo.upsert_threshold(website.id, rule_name, value)
-        await interaction.response.send_message(
-            f"อัปเดตเกณฑ์ `{rule_name}` เป็น `{value}` เรียบร้อยแล้ว", ephemeral=True
-        )
-
-    @settings_group.command(name="schedule", description="ปรับรอบเวลาการรายงานอัตโนมัติ (ชั่วโมง)")
-    @admin_role_check()
-    async def settings_schedule(
-        self, interaction: discord.Interaction, report_interval_hours: int
-    ) -> None:
-        clamped = max(1, min(24, report_interval_hours))
-        async with self.bot.db.session() as session:
-            repo = SEORepository(session)
-            await repo.set_bot_setting("report_interval_hours", str(clamped))
-        await interaction.response.send_message(
-            f"บันทึกรอบเวลารายงานทุก `{clamped}` ชั่วโมงแล้ว (มีผลเมื่อรีโหลด Scheduler)",
-            ephemeral=True,
-        )
-
-    @settings_group.command(name="channel", description="กำหนด Discord Channel สำหรับส่งรายงาน/แจ้งเตือน")
-    @admin_role_check()
-    @app_commands.choices(
-        channel_type=[app_commands.Choice(name=c, value=c) for c in CHANNEL_TYPES]
-    )
-    async def settings_channel(
-        self,
-        interaction: discord.Interaction,
-        channel_type: str,
-        channel: discord.TextChannel,
-    ) -> None:
-        if interaction.guild_id is None:
-            await interaction.response.send_message("ต้องเรียกใช้ภายใน Server", ephemeral=True)
-            return
-        async with self.bot.db.session() as session:
-            repo = SEORepository(session)
-            await repo.set_channel_setting(interaction.guild_id, channel_type, channel.id)
-        await interaction.response.send_message(
-            f"ตั้งค่า `{channel_type}` ไปยัง {channel.mention} แล้ว", ephemeral=True
-        )
-
-    @settings_group.command(name="timezone", description="ตั้งค่า Timezone สำหรับการแสดงผล")
-    @admin_role_check()
-    async def settings_timezone(self, interaction: discord.Interaction, timezone: str) -> None:
-        try:
-            ZoneInfo(timezone)
-        except ZoneInfoNotFoundError:
-            await interaction.response.send_message(
-                f"Timezone ไม่ถูกต้อง: `{timezone}` (ตัวอย่าง: `Asia/Bangkok`)", ephemeral=True
-            )
-            return
-        async with self.bot.db.session() as session:
-            repo = SEORepository(session)
-            await repo.set_bot_setting("app_timezone", timezone)
-        await interaction.response.send_message(f"ตั้งค่า Timezone เป็น `{timezone}` แล้ว", ephemeral=True)
 
     @sync_group.command(name="now", description="ดึงข้อมูล Google Search Console และประเมิน SEO Rules ทันที")
     @admin_role_check()
@@ -208,23 +103,28 @@ class AdminCog(commands.Cog):
         )
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    @system_group.command(name="quota", description="ตรวจสอบการใช้งาน API Quota วันนี้")
+    @system_group.command(name="quota", description="ตรวจสอบการใช้งาน API Quota และ Tokens วันนี้")
     @guild_only_check()
     async def system_quota(self, interaction: discord.Interaction) -> None:
         today = local_today(self.bot.settings.app_timezone)
         async with self.bot.db.session() as session:
             repo = SEORepository(session)
             gsc_n = await repo.get_daily_api_usage_count("gsc", today)
-            gem_n = await repo.get_daily_api_usage_count("gemini", today)
+            gem = await repo.get_daily_api_usage_summary("gemini", today)
             idx_n = await repo.get_daily_api_usage_count("indexing", today)
             psi_n = await repo.get_daily_api_usage_count("pagespeed", today)
 
         embed = build_status_embed(
-            f"Daily API Usage ({today})",
+            f"การใช้งาน API ประจำวัน ({today})",
             "ตัวเลขนี้คือโควตาภายในโปรเจกต์เพื่อคุมการใช้งานแบบ Free-first",
             color=COLOR_INFO,
             fields=[
-                ("Gemini AI", f"{gem_n} / {self.bot.settings.gemini_daily_request_budget}", True),
+                (
+                    "Gemini AI",
+                    f"{gem['requests']} / {self.bot.settings.gemini_daily_request_budget} ครั้ง "
+                    f"({gem['tokens_used']:,} tokens)",
+                    True,
+                ),
                 ("URL Inspection", f"{idx_n} / {self.bot.settings.index_inspection_daily_budget}", True),
                 ("Google Search Console", str(gsc_n), True),
                 ("PageSpeed Insights", str(psi_n), True),

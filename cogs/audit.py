@@ -172,16 +172,20 @@ class AuditCog(commands.Cog):
             return
 
         broken = snap.get("broken_links") or []
-        broken_text = "\n".join(f"- {b['url']} (HTTP {b['status']})" for b in broken[:10]) or "ไม่พบลิงก์เสียในช่วงที่ตรวจสอบ"
+        broken_text = (
+            "\n".join(f"- {b['url']} (HTTP {b['status']})" for b in broken[:10])
+            or "ไม่พบลิงก์เสียในช่วงที่ตรวจสอบ"
+        )
         embed = build_status_embed(
-            "Link Audit Report",
-            f"URL: {snap['final_url']}",
+            "ผลการตรวจสอบลิงก์บนหน้าเว็บ",
+            f"หน้าเว็บ: {snap['final_url']}",
             color=COLOR_WARNING if broken else COLOR_SUCCESS,
             fields=[
-                ("Internal Links", str(snap.get("internal_links_count", 0)), True),
-                ("External Links", str(snap.get("external_links_count", 0)), True),
-                ("Broken Links (ตรวจสูงสุด 20 ลิงก์)", broken_text, False),
+                ("ลิงก์ภายในเว็บ (Internal Links)", f"{snap.get('internal_links_count', 0)} ลิงก์", True),
+                ("ลิงก์ออกนอกเว็บ (External Links)", f"{snap.get('external_links_count', 0)} ลิงก์", True),
+                ("ลิงก์เสียที่พบ (สุ่มตรวจสูงสุด 20 ลิงก์)", broken_text, False),
             ],
+            footer="ระบบข้ามลิงก์ตะกร้า/ชำระเงิน/บัญชี (/cart, /checkout, /account) โดยอัตโนมัติ",
         )
         await interaction.followup.send(embed=embed)
 

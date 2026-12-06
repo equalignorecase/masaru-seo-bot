@@ -78,16 +78,36 @@ def test_save_gsc_credentials_json_validation(tmp_path: Path) -> None:
 def test_discord_modal_titles_and_labels_within_45_chars() -> None:
     import discord
 
-    from cogs.setup import APIKeysModal, WebsiteGSCModal
+    from cogs.setup import (
+        APIKeysModal,
+        ScheduleTimezoneModal,
+        ThresholdsModal,
+        WebsiteGSCModal,
+    )
     from ui.modals import TaskNoteModal
 
-    for modal_cls in (WebsiteGSCModal, APIKeysModal, TaskNoteModal):
+    for modal_cls in (
+        WebsiteGSCModal,
+        APIKeysModal,
+        ThresholdsModal,
+        ScheduleTimezoneModal,
+        TaskNoteModal,
+    ):
         assert 1 <= len(modal_cls.title) <= 45, f"{modal_cls.__name__} title > 45 chars"
         for attr in modal_cls.__dict__.values():
             if isinstance(attr, discord.ui.TextInput):
                 assert 1 <= len(attr.label) <= 45, (
                     f"{modal_cls.__name__} label too long ({len(attr.label)}): {attr.label}"
                 )
+
+
+def test_quota_progress_bar_formatting() -> None:
+    from cogs.setup import format_quota_bar
+
+    assert "0%" in format_quota_bar(0, 30)
+    assert "50%" in format_quota_bar(15, 30)
+    assert "100%" in format_quota_bar(35, 30)
+    assert "ปิดงบ" in format_quota_bar(0, 0)
 
 
 def test_oauth_setup_helpers() -> None:

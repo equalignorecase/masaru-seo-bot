@@ -1,9 +1,10 @@
-"""Interactive /setup Discord Wizard & GSC Credentials Upload (eliminates manual .env editing)."""
+"""Unified /settings Control Center & /setup Discord Wizard with live Gemini API quota display."""
 
 from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import discord
 from discord import app_commands
@@ -12,7 +13,9 @@ from pydantic import ValidationError
 
 from app.constants import COLOR_INFO, COLOR_SUCCESS, COLOR_WARNING
 from cogs.permissions import admin_role_check
+from database.repositories.seo_repo import SEORepository
 from ui.embeds import build_status_embed
+from utils.datetime import local_today
 from utils.env_manager import resolve_active_env_path, save_gsc_credentials_json
 from utils.validators import extract_domain
 
@@ -30,50 +33,96 @@ AUTO_CHANNELS: tuple[tuple[str, str, str], ...] = (
 )
 
 
-def build_setup_status_embed(bot: MasaruSEOBot) -> discord.Embed:
-    """Build ephemeral Setup Dashboard showing configured vs missing items."""
+def format_quota_bar(used: int, limit: int, *, width: int = 10) -> str:
+    """Render a clean unicode progress bar for daily quota display."""
+    if limit <= 0:
+        return "░" * width + " (ปิดงบรายวัน)"
+    ratio = min(1.0, max(0.0, used / limit))
+    filled = round(ratio * width)
+    pct = round(ratio * 100)
+    return f"{'█' * filled}{'░' * (width - filled)} {pct}%"
+
+
+async def build_settings_dashboard_embed(bot: MasaruSEOBot) -> discord.Embed:
+    """Build ephemeral unified Settings & Gemini Quota Control Center embed."""
     s = bot.settings
     ok = "✅"
     no = "❌"
     env_file = resolve_active_env_path().name
+    today = local_today(s.app_timezone)
+
+    async with bot.db.session() as session:
+        repo = SEORepository(session)
+        gem_usage = await repo.get_daily_api_usage_summary("gemini", today)
+        idx_used = await repo.get_daily_api_usage_count("indexing", today)
+
+    gem_req = gem_usage["requests"]
+    gem_tok = gem_usage["tokens_used"]
+    gem_err = gem_usage["errors"]
+    gem_budget = s.gemini_daily_request_budget
+    gem_remaining = max(0, gem_budget - gem_req)
+    gem_bar = format_quota_bar(gem_req, gem_budget)
+
+    if not s.gemini_configured:
+        gem_state = "⚠️ ปิดใช้งาน / ไม่มี Key (ใช้ Rule-based Fallback)"
+    elif bot.gemini._circuit_breaker.is_open:
+        gem_state = "🟠 พักชั่วคราว (Circuit Breaker เปิดอยู่)"
+    elif gem_remaining == 0:
+        gem_state = "🔴 ครบงบวันนี้แล้ว (สลับเป็น Rule-based Fallback อัตโนมัติ)"
+    else:
+        gem_state = "🟢 พร้อมใช้งาน"
+
+    quota_block = (
+        f"สถานะ: {gem_state}\n"
+        f"ใช้ไปแล้ววันนี้: **{gem_req} / {gem_budget} ครั้ง** (เหลือ {gem_remaining} ครั้ง)\n"
+        f"`{gem_bar}`\n"
+        f"Tokens วันนี้: **{gem_tok:,}** | Errors วันนี้: **{gem_err}**\n"
+        f"Model: `{s.gemini_model}` | Free-Tier Only: `{s.free_tier_only}`\n"
+        f"URL Inspection วันนี้: `{idx_used}/{s.index_inspection_daily_budget}` | "
+        f"[ดูโควตาบัญชี Google AI Studio](https://aistudio.google.com/)"
+    )
 
     channels_summary = (
-        f"Report: {f'<#{s.discord_report_channel_id}>' if s.discord_report_channel_id else no}\n"
+        f"Report: {f'<#{s.discord_report_channel_id}>' if s.discord_report_channel_id else no} | "
         f"Alert: {f'<#{s.discord_alert_channel_id}>' if s.discord_alert_channel_id else no}\n"
-        f"AI: {f'<#{s.discord_ai_channel_id}>' if s.discord_ai_channel_id else no}\n"
-        f"Task: {f'<#{s.discord_task_channel_id}>' if s.discord_task_channel_id else no}\n"
-        f"Log: {f'<#{s.discord_log_channel_id}>' if s.discord_log_channel_id else no}"
+        f"AI: {f'<#{s.discord_ai_channel_id}>' if s.discord_ai_channel_id else no} | "
+        f"Task: {f'<#{s.discord_task_channel_id}>' if s.discord_task_channel_id else no} | "
+        f"Log: {f'<#{s.discord_log_channel_id}>' if s.discord_log_channel_id else no}\n"
+        f"Admin Role: {f'<@&{s.discord_admin_role_id}>' if s.discord_admin_role_id else 'ใช้สิทธิ์ Manage Server'}"
+    )
+
+    thresholds_summary = (
+        f"อันดับตก: `{s.ranking_drop_threshold}` อันดับ | "
+        f"คลิกลดลง: `{s.traffic_drop_threshold}%`\n"
+        f"CTR ต่ำกว่า: `{s.low_ctr_threshold * 100:.2f}%` | "
+        f"คนเห็นขั้นต่ำ: `{s.min_impressions}` ครั้ง"
+    )
+
+    schedule_summary = (
+        f"Timezone: `{s.app_timezone}` | "
+        f"Scheduler: `{'เปิด' if s.scheduler_enabled else 'ปิด'}` | "
+        f"รายงานทุก `{s.report_interval_hours}` ชม."
     )
 
     return build_status_embed(
-        "MASARU SEO Bot — Interactive Setup Wizard",
-        f"ตั้งค่าทุกอย่างได้จากหน้านี้โดยไม่ต้องแก้ไฟล์ `{env_file}` เอง (ยกเว้น `DISCORD_BOT_TOKEN`)\n"
-        "ค่าที่เป็น API Key จะถูกบันทึกลงไฟล์ในเครื่องเท่านั้น ไม่แสดงกลับในแชต",
+        "ศูนย์ตั้งค่าบอท & โควตา Gemini API (/settings)",
+        f"แก้ไขการตั้งค่าทั้งหมดได้จากปุ่มด้านล่าง บันทึกลง `{env_file}` และมีผลทันทีไม่ต้องรีสตาร์ท",
         color=COLOR_INFO,
         fields=[
+            ("โควตา Gemini API วันนี้", quota_block, False),
             (
-                "1. Server & Admin Role",
-                f"Guild ID: {ok if s.discord_guild_id else no} `{s.discord_guild_id or '-'}`\n"
-                f"Admin Role: {f'<@&{s.discord_admin_role_id}>' if s.discord_admin_role_id else 'ใช้สิทธิ์ Manage Server'}",
-                True,
-            ),
-            (
-                "2. Website & GSC",
+                "Website & Google Search Console",
                 f"Website: {ok if s.website_url else no} `{s.website_url or 'ยังไม่ตั้งค่า'}`\n"
                 f"GSC Property: {ok if s.gsc_property else no} `{s.gsc_property or 'ยังไม่ตั้งค่า'}`\n"
-                f"GSC Auth ({s.gsc_auth_type}): {ok if s.gsc_configured else no}",
-                True,
-            ),
-            (
-                "3. Gemini AI & PageSpeed",
-                f"Gemini Key: {ok if s.gemini_api_key else no} | Model: `{s.gemini_model}`\n"
-                f"Budget: `{s.gemini_daily_request_budget}/day` | Free-tier Only: `{s.free_tier_only}`\n"
-                f"PageSpeed Key: {ok if s.pagespeed_api_key else 'ไม่ใส่ (ใช้โควตาฟรีทั่วไป)'}",
+                f"GSC Auth ({s.gsc_auth_type}): {ok if s.gsc_configured else no} | "
+                f"PageSpeed Key: {ok if s.pagespeed_api_key else 'ไม่ใส่ (โควตาฟรีทั่วไป)'}",
                 False,
             ),
-            ("4. Discord Channels", channels_summary, False),
+            ("ห้อง Discord & Admin Role", channels_summary, False),
+            ("เกณฑ์แจ้งเตือน SEO (Thresholds)", thresholds_summary, True),
+            ("ตารางเวลา & Timezone", schedule_summary, True),
         ],
-        footer="สำหรับไฟล์ Google Credentials JSON ให้ใช้คำสั่ง /setup gsc-file เพื่ออัปโหลดแบบ Ephemeral",
+        footer="อัปโหลดไฟล์ GSC JSON ใช้ /setup gsc-file • โควตาด้านบนคือยอดที่บอทบันทึกจริงวันนี้",
     )
 
 
@@ -137,8 +186,8 @@ class WebsiteGSCModal(discord.ui.Modal, title="ตั้งค่า Website & G
             return
 
         await interaction.response.edit_message(
-            embed=build_setup_status_embed(self.bot),
-            view=SetupWizardView(self.bot),
+            embed=await build_settings_dashboard_embed(self.bot),
+            view=SettingsControlCenterView(self.bot),
         )
 
 
@@ -196,8 +245,122 @@ class APIKeysModal(discord.ui.Modal, title="ตั้งค่า Gemini AI & Pa
             return
 
         await interaction.response.edit_message(
-            embed=build_setup_status_embed(self.bot),
-            view=SetupWizardView(self.bot),
+            embed=await build_settings_dashboard_embed(self.bot),
+            view=SettingsControlCenterView(self.bot),
+        )
+
+
+class ThresholdsModal(discord.ui.Modal, title="ตั้งค่าเกณฑ์แจ้งเตือน SEO"):
+    ranking_drop: discord.ui.TextInput[ThresholdsModal] = discord.ui.TextInput(
+        label="อันดับตกกี่ตำแหน่งถึงแจ้งเตือน",
+        default="3",
+        required=True,
+        max_length=10,
+    )
+    traffic_drop: discord.ui.TextInput[ThresholdsModal] = discord.ui.TextInput(
+        label="ยอดคลิกลดลงกี่ % ถึงแจ้งเตือน",
+        default="30",
+        required=True,
+        max_length=10,
+    )
+    low_ctr: discord.ui.TextInput[ThresholdsModal] = discord.ui.TextInput(
+        label="CTR ต่ำกว่าเท่าไร (เช่น 0.01 = 1%)",
+        default="0.01",
+        required=True,
+        max_length=10,
+    )
+    min_impressions: discord.ui.TextInput[ThresholdsModal] = discord.ui.TextInput(
+        label="จำนวนคนเห็นขั้นต่ำ (Impressions)",
+        default="200",
+        required=True,
+        max_length=12,
+    )
+
+    def __init__(self, bot: MasaruSEOBot) -> None:
+        super().__init__()
+        self.bot = bot
+        self.ranking_drop.default = str(bot.settings.ranking_drop_threshold)
+        self.traffic_drop.default = str(bot.settings.traffic_drop_threshold)
+        self.low_ctr.default = str(bot.settings.low_ctr_threshold)
+        self.min_impressions.default = str(bot.settings.min_impressions)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        updates = {
+            "RANKING_DROP_THRESHOLD": str(self.ranking_drop.value).strip(),
+            "TRAFFIC_DROP_THRESHOLD": str(self.traffic_drop.value).strip(),
+            "LOW_CTR_THRESHOLD": str(self.low_ctr.value).strip(),
+            "MIN_IMPRESSIONS": str(self.min_impressions.value).strip(),
+        }
+        try:
+            await self.bot.apply_runtime_config_updates(updates)
+        except ValidationError as exc:
+            await interaction.response.send_message(f"ค่าเกณฑ์ไม่ถูกต้อง: {exc}", ephemeral=True)
+            return
+
+        await interaction.response.edit_message(
+            embed=await build_settings_dashboard_embed(self.bot),
+            view=SettingsControlCenterView(self.bot),
+        )
+
+
+class ScheduleTimezoneModal(discord.ui.Modal, title="ตั้งค่าตารางเวลา & Timezone"):
+    timezone: discord.ui.TextInput[ScheduleTimezoneModal] = discord.ui.TextInput(
+        label="Timezone (เช่น Asia/Bangkok)",
+        default="Asia/Bangkok",
+        required=True,
+        max_length=64,
+    )
+    interval_hours: discord.ui.TextInput[ScheduleTimezoneModal] = discord.ui.TextInput(
+        label="รอบรายงานอัตโนมัติ (1-24 ชม.)",
+        default="6",
+        required=True,
+        max_length=5,
+    )
+    scheduler_enabled: discord.ui.TextInput[ScheduleTimezoneModal] = discord.ui.TextInput(
+        label="เปิด Scheduler (true / false)",
+        default="true",
+        required=True,
+        max_length=10,
+    )
+
+    def __init__(self, bot: MasaruSEOBot) -> None:
+        super().__init__()
+        self.bot = bot
+        self.timezone.default = bot.settings.app_timezone
+        self.interval_hours.default = str(bot.settings.report_interval_hours)
+        self.scheduler_enabled.default = "true" if bot.settings.scheduler_enabled else "false"
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        tz_val = str(self.timezone.value).strip()
+        try:
+            ZoneInfo(tz_val)
+        except ZoneInfoNotFoundError:
+            await interaction.response.send_message(
+                f"Timezone ไม่ถูกต้อง: `{tz_val}` (ตัวอย่าง: `Asia/Bangkok`)", ephemeral=True
+            )
+            return
+
+        sched_str = str(self.scheduler_enabled.value).strip().lower()
+        if sched_str not in ("true", "false"):
+            await interaction.response.send_message(
+                "เปิด Scheduler ต้องเป็น `true` หรือ `false`", ephemeral=True
+            )
+            return
+
+        updates = {
+            "APP_TIMEZONE": tz_val,
+            "REPORT_INTERVAL_HOURS": str(self.interval_hours.value).strip(),
+            "SCHEDULER_ENABLED": sched_str,
+        }
+        try:
+            await self.bot.apply_runtime_config_updates(updates)
+        except ValidationError as exc:
+            await interaction.response.send_message(f"ตั้งค่าเวลาไม่ถูกต้อง: {exc}", ephemeral=True)
+            return
+
+        await interaction.response.edit_message(
+            embed=await build_settings_dashboard_embed(self.bot),
+            view=SettingsControlCenterView(self.bot),
         )
 
 
@@ -241,7 +404,7 @@ class ChannelPickerView(discord.ui.View):
             updates["DISCORD_GUILD_ID"] = str(interaction.guild_id)
         await self.bot.apply_runtime_config_updates(updates)
         await interaction.response.edit_message(
-            embed=build_setup_status_embed(self.bot),
+            embed=await build_settings_dashboard_embed(self.bot),
             view=self,
         )
 
@@ -276,8 +439,8 @@ class ChannelPickerView(discord.ui.View):
 
             await self.bot.apply_runtime_config_updates(updates)
             await interaction.edit_original_response(
-                embed=build_setup_status_embed(self.bot),
-                view=SetupWizardView(self.bot),
+                embed=await build_settings_dashboard_embed(self.bot),
+                view=SettingsControlCenterView(self.bot),
             )
             msg = (
                 f"สร้างและผูกห้องเรียบร้อยแล้ว: {', '.join(created_names)}"
@@ -291,53 +454,64 @@ class ChannelPickerView(discord.ui.View):
                 ephemeral=True,
             )
 
-    @discord.ui.button(label="กลับหน้าหลัก Setup", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="กลับหน้าหลัก /settings", style=discord.ButtonStyle.secondary)
     async def back_main(
         self, interaction: discord.Interaction, _button: discord.ui.Button[ChannelPickerView]
     ) -> None:
         await interaction.response.edit_message(
-            embed=build_setup_status_embed(self.bot),
-            view=SetupWizardView(self.bot),
+            embed=await build_settings_dashboard_embed(self.bot),
+            view=SettingsControlCenterView(self.bot),
         )
 
 
-class SetupWizardView(discord.ui.View):
-    """Main ephemeral interactive Setup Wizard."""
+class SettingsControlCenterView(discord.ui.View):
+    """Unified ephemeral Control Center for all bot settings and live Gemini quota."""
 
     def __init__(self, bot: MasaruSEOBot) -> None:
         super().__init__(timeout=900.0)
         self.bot = bot
 
-    @discord.ui.button(label="ตั้งค่า Website & GSC", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label="Website & GSC", style=discord.ButtonStyle.primary, row=0)
     async def btn_website(
-        self, interaction: discord.Interaction, _button: discord.ui.Button[SetupWizardView]
+        self, interaction: discord.Interaction, _button: discord.ui.Button[SettingsControlCenterView]
     ) -> None:
         await interaction.response.send_modal(WebsiteGSCModal(self.bot))
 
-    @discord.ui.button(label="ตั้งค่า AI & API Keys", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label="AI & API Keys", style=discord.ButtonStyle.primary, row=0)
     async def btn_keys(
-        self, interaction: discord.Interaction, _button: discord.ui.Button[SetupWizardView]
+        self, interaction: discord.Interaction, _button: discord.ui.Button[SettingsControlCenterView]
     ) -> None:
         await interaction.response.send_modal(APIKeysModal(self.bot))
 
-    @discord.ui.button(label="ตั้งค่า Channels", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="Channels", style=discord.ButtonStyle.secondary, row=0)
     async def btn_channels(
-        self, interaction: discord.Interaction, _button: discord.ui.Button[SetupWizardView]
+        self, interaction: discord.Interaction, _button: discord.ui.Button[SettingsControlCenterView]
     ) -> None:
         await interaction.response.edit_message(
-            embed=build_setup_status_embed(self.bot),
+            embed=await build_settings_dashboard_embed(self.bot),
             view=ChannelPickerView(self.bot),
         )
 
-    @discord.ui.button(label="ทดสอบการเชื่อมต่อ", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="เกณฑ์แจ้งเตือน", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_thresholds(
+        self, interaction: discord.Interaction, _button: discord.ui.Button[SettingsControlCenterView]
+    ) -> None:
+        await interaction.response.send_modal(ThresholdsModal(self.bot))
+
+    @discord.ui.button(label="เวลา & Timezone", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_schedule(
+        self, interaction: discord.Interaction, _button: discord.ui.Button[SettingsControlCenterView]
+    ) -> None:
+        await interaction.response.send_modal(ScheduleTimezoneModal(self.bot))
+
+    @discord.ui.button(label="ทดสอบการเชื่อมต่อ", style=discord.ButtonStyle.success, row=1)
     async def btn_test(
-        self, interaction: discord.Interaction, _button: discord.ui.Button[SetupWizardView]
+        self, interaction: discord.Interaction, _button: discord.ui.Button[SettingsControlCenterView]
     ) -> None:
         await interaction.response.defer(ephemeral=True)
         s = self.bot.settings
         checks: list[str] = []
 
-        # 1. Website crawl smoke check
         if s.website_url:
             try:
                 domain = extract_domain(s.website_url)
@@ -352,7 +526,6 @@ class SetupWizardView(discord.ui.View):
         else:
             checks.append("❌ Website: ยังไม่ได้ตั้งค่า WEBSITE_URL")
 
-        # 2. Live GSC connection check
         if s.gsc_configured or s.gsc_oauth_token_path or s.google_application_credentials:
             try:
                 gsc_res = await self.bot.gsc.verify_connection()
@@ -374,7 +547,6 @@ class SetupWizardView(discord.ui.View):
                 "❌ GSC: ยังไม่ตั้งค่า Credentials (รัน `python3 -m scripts.oauth_setup` หรือ `/setup gsc-file`)"
             )
 
-        # 3. Live Gemini API check
         if s.gemini_configured:
             ok_gem, detail = await self.bot.gemini.verify_connection()
             checks.append(f"{'✅' if ok_gem else '❌'} Gemini AI: {detail}")
@@ -388,14 +560,24 @@ class SetupWizardView(discord.ui.View):
         )
         await interaction.followup.send(embed=embed, ephemeral=True)
 
+    @discord.ui.button(label="รีเฟรชโควตา", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_refresh(
+        self, interaction: discord.Interaction, _button: discord.ui.Button[SettingsControlCenterView]
+    ) -> None:
+        await interaction.response.edit_message(
+            embed=await build_settings_dashboard_embed(self.bot),
+            view=self,
+        )
+
     @discord.ui.select(
         cls=discord.ui.RoleSelect,
         placeholder="เลือก Admin Role สำหรับคำสั่ง /settings, /sync และ /setup...",
+        row=2,
     )
     async def select_admin_role(
         self,
         interaction: discord.Interaction,
-        select: discord.ui.RoleSelect[SetupWizardView],
+        select: discord.ui.RoleSelect[SettingsControlCenterView],
     ) -> None:
         role = select.values[0]
         updates = {"DISCORD_ADMIN_ROLE_ID": str(role.id)}
@@ -403,23 +585,24 @@ class SetupWizardView(discord.ui.View):
             updates["DISCORD_GUILD_ID"] = str(interaction.guild_id)
         await self.bot.apply_runtime_config_updates(updates)
         await interaction.response.edit_message(
-            embed=build_setup_status_embed(self.bot),
+            embed=await build_settings_dashboard_embed(self.bot),
             view=self,
         )
 
 
+# Backward-compatible alias
+SetupWizardView = SettingsControlCenterView
+
+
 class SetupCog(commands.Cog):
     setup_group = app_commands.Group(
-        name="setup", description="ตั้งค่าบอทผ่าน Discord โดยไม่ต้องแก้ไฟล์ .env เอง (เฉพาะ Admin)"
+        name="setup", description="ตั้งค่าบอทและอัปโหลดไฟล์ GSC Credentials (เฉพาะ Admin)"
     )
 
     def __init__(self, bot: MasaruSEOBot) -> None:
         self.bot = bot
 
-    @setup_group.command(name="wizard", description="เปิดหน้าจอตั้งค่าบอทแบบ Interactive (เห็นเฉพาะคุณ)")
-    @admin_role_check()
-    async def setup_wizard(self, interaction: discord.Interaction) -> None:
-        # Auto-bind guild ID on first setup, sync to guild, and clear global duplicates
+    async def _open_control_center(self, interaction: discord.Interaction) -> None:
         if interaction.guild_id and not self.bot.settings.discord_guild_id:
             await self.bot.apply_runtime_config_updates(
                 {"DISCORD_GUILD_ID": str(interaction.guild_id)}
@@ -430,9 +613,22 @@ class SetupCog(commands.Cog):
             self.bot.tree.clear_commands(guild=None)
             await self.bot.tree.sync()
 
-        embed = build_setup_status_embed(self.bot)
-        view = SetupWizardView(self.bot)
+        embed = await build_settings_dashboard_embed(self.bot)
+        view = SettingsControlCenterView(self.bot)
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+
+    @app_commands.command(
+        name="settings",
+        description="เปิดศูนย์ตั้งค่าบอททั้งหมดและดูโควตา Gemini API วันนี้ (เฉพาะ Admin)",
+    )
+    @admin_role_check()
+    async def settings_panel(self, interaction: discord.Interaction) -> None:
+        await self._open_control_center(interaction)
+
+    @setup_group.command(name="wizard", description="เปิดศูนย์ตั้งค่าบอททั้งหมด (เหมือน /settings)")
+    @admin_role_check()
+    async def setup_wizard(self, interaction: discord.Interaction) -> None:
+        await self._open_control_center(interaction)
 
     @setup_group.command(
         name="gsc-file",

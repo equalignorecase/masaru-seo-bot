@@ -100,16 +100,44 @@ class PageSpeedService:
         url: str,
         *,
         strategy: str = "mobile",
+        use_cache: bool = True,
     ) -> dict[str, Any]:
-        """Run PageSpeed Insights test for mobile or desktop and persist results."""
+        """Run PageSpeed Insights test for mobile or desktop with 1h cache and clear error messages."""
+        import json
+
         if not self.settings.pagespeed_enabled:
-            raise RuntimeError("PAGESPEED_ENABLED is false.")
+            raise RuntimeError("PAGESPEED_ENABLED ถูกปิดอยู่")
         if strategy not in ("mobile", "desktop"):
             raise ValueError("strategy must be 'mobile' or 'desktop'")
 
         await validate_url_safe(
             url, block_shopify_sensitive_paths=True, resolve_dns=self._resolve_dns
         )
+
+        if use_cache:
+            cached = await repo.get_recent_performance_audit(
+                website_id, url, strategy, max_age_minutes=60
+            )
+            if cached is not None:
+                return {
+                    "url": cached.url,
+                    "strategy": cached.strategy,
+                    "performance_score": cached.performance_score,
+                    "accessibility_score": cached.accessibility_score,
+                    "best_practices_score": cached.best_practices_score,
+                    "seo_score": cached.seo_score,
+                    "lab_lcp_ms": cached.lab_lcp_ms,
+                    "lab_cls": cached.lab_cls,
+                    "lab_fcp_ms": cached.lab_fcp_ms,
+                    "lab_tbt_ms": cached.lab_tbt_ms,
+                    "lab_speed_index_ms": cached.lab_speed_index_ms,
+                    "field_lcp_ms": cached.field_lcp_ms,
+                    "field_cls": cached.field_cls,
+                    "field_inp_ms": cached.field_inp_ms,
+                    "field_fcp_ms": cached.field_fcp_ms,
+                    "recommendations": json.loads(cached.recommendations_json or "[]"),
+                    "cached": True,
+                }
 
         params: list[tuple[str, str]] = [
             ("url", url),
@@ -134,7 +162,9 @@ class PageSpeedService:
             async def _do_get() -> httpx.Response:
                 r = await client.get(PSI_ENDPOINT, params=params)
                 if r.status_code in (429, 500, 502, 503, 504):
-                    raise httpx.HTTPStatusError("Retryable PSI error", request=r.request, response=r)
+                    raise httpx.HTTPStatusError(
+                        f"HTTP {r.status_code}", request=r.request, response=r
+                    )
                 return r
 
             resp = await retry_with_backoff(
@@ -143,8 +173,24 @@ class PageSpeedService:
             resp.raise_for_status()
             await repo.record_api_usage("pagespeed", f"runPagespeed:{strategy}", status_code=resp.status_code)
             parsed = self.parse_response(url, strategy, resp.json())
+            parsed["cached"] = False
             await repo.save_performance_audit(website_id, parsed)
             return parsed
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            await repo.record_api_usage(
+                "pagespeed", f"runPagespeed:{strategy}", status_code=code, error_message=str(exc)
+            )
+            if code == 429:
+                if not self.settings.pagespeed_api_key:
+                    raise RuntimeError(
+                        "Google PageSpeed จำกัดโควตา (HTTP 429) เพราะยังไม่ได้ใส่ PAGESPEED_API_KEY — "
+                        "สร้าง API Key ฟรีจาก Google Cloud แล้วใส่ใน `/settings` → **AI & API Keys**"
+                    ) from exc
+                raise RuntimeError(
+                    "Google PageSpeed ติด Rate Limit ชั่วคราว (HTTP 429) กรุณารอสัก 1 นาทีแล้วลองใหม่"
+                ) from exc
+            raise RuntimeError(f"Google PageSpeed API ตอบกลับ HTTP {code}") from exc
         except Exception as exc:
             await repo.record_api_usage("pagespeed", f"runPagespeed:{strategy}", error_message=str(exc))
             raise

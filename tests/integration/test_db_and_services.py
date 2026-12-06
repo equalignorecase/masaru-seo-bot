@@ -203,7 +203,10 @@ async def test_gemini_valid_invalid_and_budget_fallback(
             self.text_to_return = text_to_return
 
         def generate_content(self, **_kwargs: Any) -> SimpleNamespace:
-            return SimpleNamespace(text=self.text_to_return)
+            return SimpleNamespace(
+                text=self.text_to_return,
+                usage_metadata=SimpleNamespace(total_token_count=420),
+            )
 
     # 1. Valid structured response
     gemini_ok = GeminiService(test_settings, client=SimpleNamespace(models=FakeModels(valid_json)))
@@ -216,6 +219,10 @@ async def test_gemini_valid_invalid_and_budget_fallback(
         )
         assert bundle.source == "gemini"
         assert bundle.is_fallback is False
+        usage = await repo.get_daily_api_usage_summary("gemini")
+        assert usage["requests"] == 1
+        assert usage["tokens_used"] == 420
+        assert usage["errors"] == 0
 
     # 2. Invalid JSON triggers rule-based fallback cleanly
     gemini_bad = GeminiService(test_settings, client=SimpleNamespace(models=FakeModels("not-json")))

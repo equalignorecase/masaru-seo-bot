@@ -112,7 +112,7 @@ class GeminiService:
         system_instruction: str,
         user_content: str,
         response_schema: type[BaseModel],
-    ) -> str:
+    ) -> tuple[str, int | None]:
         from google.genai import types
 
         client = self._get_client()
@@ -127,7 +127,11 @@ class GeminiService:
             contents=user_content,
             config=config,
         )
-        return str(getattr(response, "text", "") or "")
+        usage = getattr(response, "usage_metadata", None)
+        total_tokens = getattr(usage, "total_token_count", None) if usage is not None else None
+        return str(getattr(response, "text", "") or ""), (
+            int(total_tokens) if total_tokens is not None else None
+        )
 
     async def generate_structured[T: BaseModel](
         self,
@@ -157,14 +161,17 @@ class GeminiService:
         for attempt in range(1, max_retries + 2):
             await self._rate_limiter.acquire()
             try:
-                raw_text = await asyncio.to_thread(
+                raw_text, total_tokens = await asyncio.to_thread(
                     self._call_generate_sync,
                     system_instruction=system_prompt,
                     user_content=user_message,
                     response_schema=schema_cls,
                 )
                 await repo.record_api_usage(
-                    "gemini", f"{self.settings.gemini_model}:{analysis_type}", status_code=200
+                    "gemini",
+                    f"{self.settings.gemini_model}:{analysis_type}",
+                    status_code=200,
+                    tokens_used=total_tokens,
                 )
                 parsed = schema_cls.model_validate_json(raw_text)
                 self._circuit_breaker.record_success()

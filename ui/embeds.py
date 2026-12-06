@@ -261,8 +261,8 @@ def build_help_embed(tab: str = "daily") -> discord.Embed:
             name="งานปรับปรุง & ตั้งค่าระบบ (Admin)",
             value=(
                 "`/task list`  `/task inspect`  `/task start`  `/task fixed`  `/task results`\n"
-                "`/setup wizard`  `/setup gsc-file`  `/sync now`\n"
-                "`/settings show`  `/settings threshold`  `/system health`  `/system quota`  `/system jobs`"
+                "`/settings`  `/setup gsc-file`  `/sync now`\n"
+                "`/system health`  `/system quota`  `/system jobs`"
             ),
             inline=False,
         )

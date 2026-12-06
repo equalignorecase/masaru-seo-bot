@@ -252,7 +252,10 @@ class CrawlerService:
 
                 if check_broken_links and parsed["internal_links"]:
                     broken: list[dict[str, Any]] = []
-                    for link in parsed["internal_links"][:max_links_to_check]:
+                    checked = 0
+                    for link in parsed["internal_links"]:
+                        if checked >= max_links_to_check:
+                            break
                         try:
                             await validate_url_safe(
                                 link,
@@ -260,6 +263,11 @@ class CrawlerService:
                                 block_shopify_sensitive_paths=True,
                                 resolve_dns=self._resolve_dns,
                             )
+                        except SSRFError:
+                            # Intentionally skip disallowed Shopify paths (/cart, /checkout, /account)
+                            continue
+                        checked += 1
+                        try:
                             head_resp = await client.head(link)
                             if head_resp.status_code >= 400:
                                 broken.append({"url": link, "status": head_resp.status_code})

@@ -772,6 +772,30 @@ class SEORepository:
         await self.session.flush()
         return rec
 
+    async def get_recent_performance_audit(
+        self,
+        website_id: int,
+        url: str,
+        strategy: str,
+        *,
+        max_age_minutes: int = 60,
+    ) -> PerformanceAudit | None:
+        cutoff = utc_now() - timedelta(minutes=max_age_minutes)
+        stmt = (
+            select(PerformanceAudit)
+            .where(
+                and_(
+                    PerformanceAudit.website_id == website_id,
+                    PerformanceAudit.url == url,
+                    PerformanceAudit.strategy == strategy,
+                    PerformanceAudit.audited_at >= cutoff,
+                )
+            )
+            .order_by(desc(PerformanceAudit.audited_at))
+            .limit(1)
+        )
+        return (await self.session.execute(stmt)).scalar_one_or_none()
+
     # --- Competitors ---
 
     async def add_competitor(
@@ -1163,6 +1187,28 @@ class SEORepository:
             )
         )
         return int((await self.session.execute(stmt)).scalar_one())
+
+    async def get_daily_api_usage_summary(
+        self, service_name: str, usage_date: date | None = None
+    ) -> dict[str, int]:
+        """Return today's request count, total tokens used, and error count for an API service."""
+        target_date = usage_date or local_today()
+        stmt = select(
+            func.coalesce(func.sum(APIUsageLog.request_count), 0),
+            func.coalesce(func.sum(APIUsageLog.tokens_used), 0),
+            func.count(APIUsageLog.error_message),
+        ).where(
+            and_(
+                APIUsageLog.service_name == service_name,
+                APIUsageLog.usage_date == target_date,
+            )
+        )
+        row = (await self.session.execute(stmt)).one()
+        return {
+            "requests": int(row[0] or 0),
+            "tokens_used": int(row[1] or 0),
+            "errors": int(row[2] or 0),
+        }
 
     async def log_application_event(
         self,
