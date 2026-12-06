@@ -81,8 +81,13 @@ class SEOCog(commands.Cog):
                 issue_counts[iss.issue_type] = issue_counts.get(iss.issue_type, 0) + 1
 
             is_demo = any(r.is_demo for r in cur_site)
+            period_label = (
+                f"วันล่าสุด ({cur_e} เทียบกับ {prev_e})"
+                if days == 1
+                else f"{days} วันล่าสุด ({cur_s} ถึง {cur_e})"
+            )
             embed = build_seo_report_embed(
-                period_label=f"Last {days} Days ({cur_s} to {cur_e})",
+                period_label=period_label,
                 comparison=comp,
                 top_keywords=top_kws,
                 issue_counts=issue_counts,
@@ -102,11 +107,12 @@ class SEOCog(commands.Cog):
                 embed.set_image(url="attachment://seo_trend.png")
             return embed, chart_file
 
-    @seo.command(name="overview", description="สรุปภาพรวม SEO ล่าสุด (7 หรือ 28 วัน)")
+    @seo.command(name="overview", description="สรุปภาพรวม SEO (วันล่าสุด, 7, 14, 28 หรือ 90 วัน)")
     @guild_only_check()
     @app_commands.checks.cooldown(1, 5.0)
     @app_commands.choices(
         days=[
+            app_commands.Choice(name="วันล่าสุด (1 วัน)", value=1),
             app_commands.Choice(name="7 วันล่าสุด", value=7),
             app_commands.Choice(name="14 วันล่าสุด", value=14),
             app_commands.Choice(name="28 วันล่าสุด", value=28),
