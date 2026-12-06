@@ -171,6 +171,75 @@ async def test_mocked_gsc_sync(db_manager: DatabaseManager, test_settings: Setti
         assert res["status"] == "success"
         assert res["rows_upserted"] == 5
 
+    # Test hourly_all 24h query + upsert + final_only date filtering
+    class FakeHourlySA:
+        def query(self, siteUrl: str, body: dict[str, Any]) -> FakeExecute:
+            assert body["dimensions"] == ["hour"]
+            assert body["dataState"] == "hourly_all"
+            return FakeExecute(
+                {
+                    "rows": [
+                        {
+                            "keys": ["2026-12-06T06:00:00-08:00"],
+                            "clicks": 12,
+                            "impressions": 400,
+                            "ctr": 0.03,
+                            "position": 4.5,
+                        },
+                        {
+                            "keys": ["2026-12-06T07:00:00-08:00"],
+                            "clicks": 18,
+                            "impressions": 600,
+                            "ctr": 0.03,
+                            "position": 4.2,
+                        },
+                    ]
+                }
+            )
+
+    gsc_hourly = SearchConsoleService(
+        test_settings, client=SimpleNamespace(searchanalytics=lambda: FakeHourlySA())
+    )
+    hourly = await gsc_hourly.query_hourly_24h(hours=24)
+    assert len(hourly) == 2
+    assert sum(r["clicks"] for r in hourly) == 30
+
+    async with db_manager.session() as session:
+        repo = SEORepository(session)
+        site = await repo.get_primary_website()
+        assert site is not None
+        now_ts = utc_now()
+        await repo.upsert_hourly_metrics(
+            [{**r, "website_id": site.id, "collected_at": now_ts} for r in hourly]
+        )
+        stored_h = await repo.get_latest_hourly_metrics(site.id, limit=24)
+        assert len(stored_h) == 2
+
+        # Insert a newer preliminary daily row; final_only=True must still return 2026-11-10
+        await repo.upsert_daily_metrics(
+            [
+                {
+                    "website_id": site.id,
+                    "metric_date": date(2026, 11, 12),
+                    "query": "",
+                    "page_url": "",
+                    "country": "tha",
+                    "device": "ALL",
+                    "search_type": "web",
+                    "aggregation_level": "site",
+                    "clicks": 5,
+                    "impressions": 100,
+                    "ctr": 0.05,
+                    "average_position": 5.0,
+                    "freshness_status": "preliminary",
+                    "collected_at": now_ts,
+                    "is_demo": False,
+                }
+            ]
+        )
+        assert await repo.get_latest_metric_date(site.id, "site", final_only=True) == date(2026, 11, 10)
+        assert await repo.get_latest_metric_date(site.id, "site", final_only=False) == date(2026, 11, 12)
+
 
 async def test_gemini_valid_invalid_and_budget_fallback(
     db_manager: DatabaseManager, test_settings: Settings

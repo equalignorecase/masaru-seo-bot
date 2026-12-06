@@ -14,11 +14,11 @@ from app.constants import COLOR_SYSTEM, COLOR_WARNING
 from cogs.permissions import guild_only_check
 from database.repositories.seo_repo import SEORepository
 from engine.keyword_analyzer import summarize_keywords
-from engine.performance_analyzer import compare_periods
-from ui.charts import render_seo_trend_chart
+from engine.performance_analyzer import calculate_change, calculate_ctr, compare_periods
+from ui.charts import render_hourly_trend_chart, render_seo_trend_chart
 from ui.embeds import build_help_embed, build_seo_report_embed, build_status_embed
 from ui.views import HelpCenterView
-from utils.datetime import comparison_windows, local_today
+from utils.datetime import comparison_windows, format_local, local_today, utc_now
 
 if TYPE_CHECKING:
     from app.bot import MasaruSEOBot
@@ -107,21 +107,140 @@ class SEOCog(commands.Cog):
                 embed.set_image(url="attachment://seo_trend.png")
             return embed, chart_file
 
-    @seo.command(name="overview", description="สรุปภาพรวม SEO (วันล่าสุด, 7, 14, 28 หรือ 90 วัน)")
+    async def _build_hourly_24h_payload(self) -> tuple[discord.Embed, discord.File | None]:
+        """Fetch live 24-hour rolling GSC hourly data (all countries) matching GSC Web UI."""
+        from schemas.metrics import PeriodComparison
+
+        async with self.bot.db.session() as session:
+            repo = SEORepository(session)
+            website = await repo.get_primary_website()
+            if website is None:
+                return (
+                    build_status_embed(
+                        "ยังไม่ได้ตั้งค่าเว็บไซต์",
+                        "กรุณาตั้งค่า WEBSITE_URL ใน `/settings` ก่อน",
+                        color=COLOR_WARNING,
+                    ),
+                    None,
+                )
+
+            hourly_rows: list[dict[str, object]] = []
+            try:
+                fetched = await self.bot.gsc.query_hourly_24h(hours=48, country=None)
+                await repo.record_api_usage("gsc", "searchanalytics:hourly_all", status_code=200)
+                now_ts = utc_now()
+                await repo.upsert_hourly_metrics(
+                    [{**r, "website_id": website.id, "collected_at": now_ts} for r in fetched]
+                )
+                hourly_rows = fetched
+            except Exception:
+                # Fallback to cached hourly rows in SQLite if API fails
+                cached = await repo.get_latest_hourly_metrics(website.id, limit=48)
+                hourly_rows = [
+                    {
+                        "metric_hour": r.metric_hour,
+                        "clicks": r.clicks,
+                        "impressions": r.impressions,
+                        "ctr": r.ctr,
+                        "average_position": r.average_position,
+                    }
+                    for r in cached
+                ]
+
+            open_issues = await repo.list_open_issues(website.id, limit=50)
+
+        if not hourly_rows:
+            return (
+                build_status_embed(
+                    "ยังไม่มีข้อมูลรายชั่วโมงจาก GSC",
+                    "Google Search Console ยังไม่ส่งข้อมูล `hourly_all` สำหรับ Property นี้ ลองเลือก `7 วันล่าสุด` แทน",
+                    color=COLOR_WARNING,
+                ),
+                None,
+            )
+
+        cur_24 = hourly_rows[-24:]
+        prev_24 = hourly_rows[-48:-24] if len(hourly_rows) > 24 else []
+
+        def _agg_hours(rows: list[dict[str, object]]) -> tuple[int, int, float, float]:
+            clicks = sum(int(r["clicks"]) for r in rows)  # type: ignore[arg-type]
+            imps = sum(int(r["impressions"]) for r in rows)  # type: ignore[arg-type]
+            ctr = calculate_ctr(clicks, imps)
+            w_pos = (
+                sum(float(r["average_position"]) * int(r["impressions"]) for r in rows) / imps  # type: ignore[arg-type]
+                if imps > 0
+                else 0.0
+            )
+            return clicks, imps, ctr, round(w_pos, 2)
+
+        c_clk, c_imp, c_ctr, c_pos = _agg_hours(cur_24)
+        p_clk, p_imp, p_ctr, p_pos = _agg_hours(prev_24) if prev_24 else (0, 0, 0.0, 0.0)
+
+        tz = self.bot.settings.app_timezone
+        start_ts = cur_24[0]["metric_hour"]
+        end_ts = cur_24[-1]["metric_hour"]
+        period_label = (
+            f"24 ชั่วโมงล่าสุด ({format_local(start_ts, tz, '%d/%m %H:%M')} – "  # type: ignore[arg-type]
+            f"{format_local(end_ts, tz, '%d/%m %H:%M')} ICT | ทุกประเทศ)"  # type: ignore[arg-type]
+        )
+
+        comp = PeriodComparison(
+            current_start=start_ts.date(),  # type: ignore[union-attr]
+            current_end=end_ts.date(),  # type: ignore[union-attr]
+            previous_start=prev_24[0]["metric_hour"].date() if prev_24 else start_ts.date(),  # type: ignore[union-attr]
+            previous_end=prev_24[-1]["metric_hour"].date() if prev_24 else end_ts.date(),  # type: ignore[union-attr]
+            clicks=calculate_change(c_clk, p_clk),
+            impressions=calculate_change(c_imp, p_imp),
+            ctr=calculate_change(c_ctr, p_ctr),
+            average_position=calculate_change(c_pos, p_pos, lower_is_better=True),
+            is_data_comparable=len(prev_24) >= 20,
+            warning=None,
+        )
+
+        issue_counts: dict[str, int] = {}
+        for iss in open_issues:
+            issue_counts[iss.issue_type] = issue_counts.get(iss.issue_type, 0) + 1
+
+        embed = build_seo_report_embed(
+            period_label=period_label,
+            comparison=comp,
+            top_keywords=[],
+            issue_counts=issue_counts,
+            latest_data_date=f"{format_local(end_ts, tz, '%Y-%m-%d %H:%M')} (hourly_all • All Countries)",  # type: ignore[arg-type]
+            is_demo=False,
+        )
+
+        chart_bytes = render_hourly_trend_chart(
+            [r["metric_hour"] for r in cur_24],  # type: ignore[misc]
+            [int(r["clicks"]) for r in cur_24],  # type: ignore[arg-type]
+            [int(r["impressions"]) for r in cur_24],  # type: ignore[arg-type]
+            tz_name=tz,
+            title="MASARU SEO Trend (Last 24 Hours — All Countries)",
+        )
+        chart_file = None
+        if chart_bytes:
+            chart_file = discord.File(io.BytesIO(chart_bytes), filename="seo_trend_24h.png")
+            embed.set_image(url="attachment://seo_trend_24h.png")
+        return embed, chart_file
+
+    @seo.command(name="overview", description="สรุปภาพรวม SEO (24 ชม. ล่าสุด, 7, 14, 28 หรือ 90 วัน)")
     @guild_only_check()
     @app_commands.checks.cooldown(1, 5.0)
     @app_commands.choices(
         days=[
-            app_commands.Choice(name="วันล่าสุด (1 วัน)", value=1),
-            app_commands.Choice(name="7 วันล่าสุด", value=7),
-            app_commands.Choice(name="14 วันล่าสุด", value=14),
-            app_commands.Choice(name="28 วันล่าสุด", value=28),
-            app_commands.Choice(name="90 วันล่าสุด", value=90),
+            app_commands.Choice(name="24 ชั่วโมงล่าสุด (ตรงหน้าเว็บ GSC)", value=1),
+            app_commands.Choice(name="7 วันล่าสุด (Final)", value=7),
+            app_commands.Choice(name="14 วันล่าสุด (Final)", value=14),
+            app_commands.Choice(name="28 วันล่าสุด (Final)", value=28),
+            app_commands.Choice(name="90 วันล่าสุด (Final)", value=90),
         ]
     )
     async def seo_overview(self, interaction: discord.Interaction, days: int = 7) -> None:
         await interaction.response.defer()
-        embed, chart_file = await self._build_report_payload(days)
+        if days == 1:
+            embed, chart_file = await self._build_hourly_24h_payload()
+        else:
+            embed, chart_file = await self._build_report_payload(days)
         if chart_file:
             await interaction.followup.send(embed=embed, file=chart_file)
         else:

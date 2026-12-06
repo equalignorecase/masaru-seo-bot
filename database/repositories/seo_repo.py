@@ -10,7 +10,7 @@ from sqlalchemy import and_, desc, func, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants import VALID_TASK_TRANSITIONS, TaskStatus
+from app.constants import VALID_TASK_TRANSITIONS, FreshnessStatus, TaskStatus
 from database.models import (
     AIAnalysis,
     APIUsageLog,
@@ -33,6 +33,7 @@ from database.models import (
     PageSnapshot,
     PerformanceAudit,
     SearchMetricDaily,
+    SearchMetricHourly,
     SEOIssue,
     SEORecommendation,
     SEOTask,
@@ -336,16 +337,65 @@ class SEORepository:
             count += len(batch)
         return count
 
-    async def get_latest_metric_date(
-        self, website_id: int, aggregation_level: str = "site"
-    ) -> date | None:
-        stmt = select(func.max(SearchMetricDaily.metric_date)).where(
-            and_(
-                SearchMetricDaily.website_id == website_id,
-                SearchMetricDaily.aggregation_level == aggregation_level,
+    async def upsert_hourly_metrics(self, rows: list[dict[str, Any]]) -> int:
+        """Upsert hourly GSC rows safely without duplicates."""
+        if not rows:
+            return 0
+        count = 0
+        for idx in range(0, len(rows), 200):
+            batch = rows[idx : idx + 200]
+            stmt = sqlite_insert(SearchMetricHourly).values(batch)
+            stmt = stmt.on_conflict_do_update(
+                index_elements=[
+                    "website_id",
+                    "metric_hour",
+                    "country",
+                    "device",
+                    "search_type",
+                    "freshness_status",
+                ],
+                set_={
+                    "clicks": stmt.excluded.clicks,
+                    "impressions": stmt.excluded.impressions,
+                    "ctr": stmt.excluded.ctr,
+                    "average_position": stmt.excluded.average_position,
+                    "collected_at": stmt.excluded.collected_at,
+                },
             )
+            await self.session.execute(stmt)
+            count += len(batch)
+        return count
+
+    async def get_latest_hourly_metrics(
+        self, website_id: int, *, limit: int = 48
+    ) -> list[SearchMetricHourly]:
+        stmt = (
+            select(SearchMetricHourly)
+            .where(SearchMetricHourly.website_id == website_id)
+            .order_by(desc(SearchMetricHourly.metric_hour))
+            .limit(limit)
         )
-        return (await self.session.execute(stmt)).scalar_one_or_none()
+        rows = list((await self.session.execute(stmt)).scalars().all())
+        rows.reverse()
+        return rows
+
+    async def get_latest_metric_date(
+        self, website_id: int, aggregation_level: str = "site", *, final_only: bool = True
+    ) -> date | None:
+        conditions = [
+            SearchMetricDaily.website_id == website_id,
+            SearchMetricDaily.aggregation_level == aggregation_level,
+        ]
+        if final_only:
+            conditions.append(SearchMetricDaily.freshness_status == FreshnessStatus.FINAL.value)
+        stmt = select(func.max(SearchMetricDaily.metric_date)).where(and_(*conditions))
+        latest = (await self.session.execute(stmt)).scalar_one_or_none()
+        if latest is None and final_only:
+            # Fallback if only preliminary rows exist
+            return await self.get_latest_metric_date(
+                website_id, aggregation_level, final_only=False
+            )
+        return latest
 
     async def get_daily_metrics(
         self,
@@ -358,6 +408,7 @@ class SEORepository:
         page_url: str | None = None,
         device: str | None = None,
         country: str | None = None,
+        final_only: bool = True,
     ) -> list[SearchMetricDaily]:
         conditions = [
             SearchMetricDaily.website_id == website_id,
@@ -365,6 +416,8 @@ class SEORepository:
             SearchMetricDaily.metric_date <= end_date,
             SearchMetricDaily.aggregation_level == aggregation_level,
         ]
+        if final_only:
+            conditions.append(SearchMetricDaily.freshness_status == FreshnessStatus.FINAL.value)
         if query is not None:
             conditions.append(SearchMetricDaily.query == query)
         if page_url is not None:

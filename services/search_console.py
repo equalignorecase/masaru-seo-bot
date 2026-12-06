@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -199,6 +199,88 @@ class SearchConsoleService:
             start_row += MAX_ROWS_PER_PAGE
 
         return results
+
+    async def query_hourly_24h(
+        self,
+        *,
+        hours: int = 48,
+        search_type: str = "web",
+        country: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch recent hourly GSC rows (dimensions=['hour'], dataState='hourly_all').
+
+        Defaults to all countries (country=None) to match the GSC Web UI '24 hours' tab.
+        """
+        if not self.settings.gsc_property:
+            raise GSCConfigurationError("GSC_PROPERTY is not configured.")
+        if self._circuit_breaker.is_open:
+            raise CircuitBreakerOpenError("GSC API circuit breaker is open.")
+
+        today_utc = utc_now().date()
+        start_d = today_utc - timedelta(days=3)
+        end_d = today_utc + timedelta(days=1)
+
+        body: dict[str, Any] = {
+            "startDate": start_d.isoformat(),
+            "endDate": end_d.isoformat(),
+            "dimensions": ["hour"],
+            "type": search_type,
+            "dataState": "hourly_all",
+            "rowLimit": 250,
+        }
+        if country:
+            body["dimensionFilterGroups"] = [
+                {
+                    "groupType": "and",
+                    "filters": [
+                        {"dimension": "country", "operator": "equals", "expression": country.lower()}
+                    ],
+                }
+            ]
+
+        await self._rate_limiter.acquire()
+
+        async def _call() -> dict[str, Any]:
+            return await asyncio.to_thread(
+                self._execute_query_sync, self.settings.gsc_property, body
+            )
+
+        try:
+            response = await retry_with_backoff(_call, max_attempts=3, base_delay=1.0)
+            self._circuit_breaker.record_success()
+        except Exception:
+            self._circuit_breaker.record_failure()
+            raise
+
+        parsed_rows: list[dict[str, Any]] = []
+        for row in response.get("rows") or []:
+            keys = row.get("keys") or []
+            if not keys:
+                continue
+            raw_ts = str(keys[0])
+            try:
+                dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=UTC)
+                dt_utc = dt.astimezone(UTC)
+            except ValueError:
+                continue
+            parsed_rows.append(
+                {
+                    "metric_hour": dt_utc,
+                    "country": (country or "ALL").upper(),
+                    "device": "ALL",
+                    "search_type": search_type,
+                    "clicks": max(0, int(round(float(row.get("clicks", 0))))),
+                    "impressions": max(0, int(round(float(row.get("impressions", 0))))),
+                    "ctr": max(0.0, min(1.0, float(row.get("ctr", 0.0)))),
+                    "average_position": max(0.0, float(row.get("position", 0.0))),
+                    "freshness_status": "hourly_all",
+                }
+            )
+
+        parsed_rows.sort(key=lambda r: r["metric_hour"])
+        return parsed_rows[-hours:] if len(parsed_rows) > hours else parsed_rows
 
     async def sync_range(
         self,
