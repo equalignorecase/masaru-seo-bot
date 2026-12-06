@@ -21,11 +21,23 @@ from app.constants import (
 from schemas.metrics import MetricChange, PeriodComparison
 from ui.labels import label_issue_type, label_severity, label_task_status
 
+_WIDE_DIVIDER = "─" * 36
+
 
 def _clip(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[: max(0, limit - 3)] + "..."
+
+
+def _with_wide_frame(description: str) -> str:
+    """Stretch Discord embeds to their full 520px max-width with a clean subtle divider."""
+    base = (description or "").strip()
+    if not base:
+        return _WIDE_DIVIDER
+    if _WIDE_DIVIDER in base:
+        return base
+    return f"{base}\n{_WIDE_DIVIDER}"
 
 
 def severity_color(severity: str) -> int:
@@ -72,21 +84,16 @@ def build_seo_report_embed(
 
     embed = discord.Embed(
         title=_clip(title, DISCORD_EMBED_TITLE_MAX),
-        description=_clip(f"ช่วงเวลา: {period_label}", DISCORD_EMBED_DESC_MAX),
+        description=_clip(_with_wide_frame(f"ช่วงเวลา: {period_label}"), DISCORD_EMBED_DESC_MAX),
         color=color,
     )
-    embed.add_field(name="จำนวนคลิกเข้าเว็บ (Clicks)", value=format_change(comparison.clicks), inline=True)
-    embed.add_field(name="จำนวนคนเห็นบน Google (Impressions)", value=format_change(comparison.impressions), inline=True)
-    embed.add_field(
-        name="อัตราคนคลิก (CTR)",
-        value=f"{comparison.ctr.current * 100:.2f}%",
-        inline=True,
+    metrics_block = (
+        f"• **จำนวนคลิกเข้าเว็บ (Clicks):** {format_change(comparison.clicks)}\n"
+        f"• **จำนวนคนเห็นบน Google (Impressions):** {format_change(comparison.impressions)}\n"
+        f"• **อัตราคนคลิก (CTR):** {comparison.ctr.current * 100:.2f}%\n"
+        f"• **อันดับเฉลี่ยบน Google:** อันดับ {comparison.average_position.current:.2f}"
     )
-    embed.add_field(
-        name="อันดับเฉลี่ยบน Google",
-        value=f"อันดับ {comparison.average_position.current:.2f}",
-        inline=True,
-    )
+    embed.add_field(name="ตัวเลขภาพรวม (Performance)", value=metrics_block, inline=False)
 
     if top_keywords:
         kw_lines = [
@@ -154,10 +161,12 @@ def build_recommendation_embed(
     embed = discord.Embed(
         title=_clip(title, DISCORD_EMBED_TITLE_MAX),
         description=_clip(
-            f"**ความเร่งด่วน:** {label_severity(priority)} | **สถานะ:** {label_task_status(status)}\n"
-            f"**คำค้นหา (Keyword):** {keyword or '-'}\n"
-            f"**หน้าเว็บที่ต้องแก้ (URL):** {affected_url or '-'}\n"
-            f"{metrics_line}",
+            _with_wide_frame(
+                f"**ความเร่งด่วน:** {label_severity(priority)} | **สถานะ:** {label_task_status(status)}\n"
+                f"**คำค้นหา (Keyword):** {keyword or '-'}\n"
+                f"**หน้าเว็บที่ต้องแก้ (URL):** {affected_url or '-'}\n"
+                f"{metrics_line}"
+            ),
             DISCORD_EMBED_DESC_MAX,
         ),
         color=COLOR_AI,
@@ -199,18 +208,19 @@ def build_status_embed(
     fields: list[tuple[str, str, bool]] | None = None,
     footer: str | None = None,
 ) -> discord.Embed:
-    """Generic clean embed builder for status, errors, and summaries."""
+    """Generic clean full-width embed builder for status, errors, and summaries."""
     embed = discord.Embed(
         title=_clip(title, DISCORD_EMBED_TITLE_MAX),
-        description=_clip(description, DISCORD_EMBED_DESC_MAX),
+        description=_clip(_with_wide_frame(description), DISCORD_EMBED_DESC_MAX),
         color=color,
     )
     if fields:
-        for name, value, inline in fields[:25]:
+        for name, value, _inline in fields[:25]:
+            # Force full-width fields so Thai labels never wrap awkwardly in narrow 3-col grids
             embed.add_field(
                 name=_clip(name, 256),
                 value=_clip(value or "-", DISCORD_EMBED_FIELD_VALUE_MAX),
-                inline=inline,
+                inline=False,
             )
     if footer:
         embed.set_footer(text=_clip(footer, 2048))
@@ -309,7 +319,7 @@ def build_help_embed(tab: str = "daily") -> discord.Embed:
     # Default tab: 'daily' — clean, spacious, readable in 5 seconds
     embed = discord.Embed(
         title="คู่มือใช้งาน MASARU SEO Bot",
-        description=(
+        description=_with_wide_frame(
             "**6 คำสั่งที่ใช้จริงทุกวัน**\n\n"
             "`/seo overview`\n"
             "ดูยอดคลิก คนเห็น และกราฟรวมของร้าน\n\n"
