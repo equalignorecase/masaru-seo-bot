@@ -310,6 +310,68 @@ async def test_gemini_valid_invalid_and_budget_fallback(
         assert bundle_fb.is_fallback is True
 
 
+async def test_gemini_503_auto_fallback_to_lite(
+    db_manager: DatabaseManager, test_settings: Settings
+) -> None:
+    valid_json = json.dumps(
+        {
+            "issue_type": "low_ctr",
+            "severity": "high",
+            "affected_url": "https://masaru.example.com/b",
+            "keyword": "บล็อกไฟฟ้า",
+            "summary": "สรุปจาก Gemini Lite",
+            "evidence": ["CTR 0.4%"],
+            "possible_causes": ["Title สั้น"],
+            "search_intent": "commercial",
+            "recommendations": ["ปรับ Title"],
+            "current_title": "บล็อก",
+            "suggested_title": "บล็อกไฟฟ้าไร้สาย MASARU",
+            "current_description": "",
+            "suggested_description": "รายละเอียดบล็อกไฟฟ้า",
+            "content_suggestions": [],
+            "internal_link_suggestions": [],
+            "expected_impact": "อาจช่วยเพิ่ม CTR",
+            "confidence": "high",
+            "limitations": [],
+        }
+    )
+
+    class Fake503ThenLite:
+        def __init__(self) -> None:
+            self.called_models: list[str] = []
+
+        def generate_content(self, **kwargs: Any) -> SimpleNamespace:
+            model = str(kwargs.get("model", ""))
+            self.called_models.append(model)
+            if model == "gemini-2.5-flash":
+                raise RuntimeError("503 UNAVAILABLE: high demand")
+            return SimpleNamespace(
+                text=valid_json,
+                usage_metadata=SimpleNamespace(total_token_count=310),
+            )
+
+    fake_503 = Fake503ThenLite()
+    gemini_503 = GeminiService(
+        test_settings,
+        client=SimpleNamespace(models=fake_503),
+        retry_delay_base=0.0,
+    )
+    rec_503 = RecommendationEngine(gemini_503)
+    async with db_manager.session() as session:
+        repo = SEORepository(session)
+        site = await repo.get_or_create_website(name="MASARU", base_url=test_settings.website_url)
+        bundle_lite = await rec_503.analyze_issue(
+            repo,
+            site.id,
+            {"issue_type": "low_ctr", "keyword": "บล็อกไฟฟ้า", "affected_url": "https://masaru.example.com/b"},
+            use_cache=False,
+        )
+        assert bundle_lite.source == "gemini"
+        assert bundle_lite.is_fallback is False
+        assert "gemini-2.5-flash" in fake_503.called_models
+        assert "gemini-2.5-flash-lite" in fake_503.called_models
+
+
 @respx.mock
 async def test_pagespeed_lab_vs_field_and_429_recovery(
     db_manager: DatabaseManager, test_settings: Settings

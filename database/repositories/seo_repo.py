@@ -569,7 +569,7 @@ class SEORepository:
     async def get_cached_ai_analysis(self, input_hash: str) -> AIAnalysis | None:
         stmt = (
             select(AIAnalysis)
-            .where(AIAnalysis.input_hash == input_hash)
+            .where(and_(AIAnalysis.input_hash == input_hash, AIAnalysis.is_fallback.is_(False)))
             .order_by(desc(AIAnalysis.created_at))
             .limit(1)
         )
