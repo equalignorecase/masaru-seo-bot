@@ -227,7 +227,7 @@ class SEOCog(commands.Cog):
                 ("/competitor", "`add`, `remove`, `list`, `analyze`, `compare`", False),
                 ("/ai", "`analyze`, `recommend`, `optimize`, `content-gap`, `summary`", False),
                 ("/task", "`list`, `inspect`, `start`, `fixed`, `dismiss`, `note`, `results`", False),
-                ("Admin Only", "`/settings show|threshold|schedule|channel|timezone`, `/sync now`, `/system health|quota|jobs`", False),
+                ("Admin Only", "`/setup wizard|gsc-file`, `/settings show|threshold|schedule|channel|timezone`, `/sync now`, `/system health|quota|jobs`", False),
             ],
         )
         await interaction.response.send_message(embed=embed, ephemeral=True)

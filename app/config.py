@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     """Typed, validated runtime settings for MASARU SEO Intelligence Bot."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(".env", ".env.local"),
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,

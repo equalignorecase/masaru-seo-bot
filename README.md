@@ -63,31 +63,35 @@ jobs/ (APScheduler 6h / 24h / 7d with Job Locking & Deduplicated Alerts)
 
 ## Installation Guide
 
-### Linux / macOS
+### macOS / Linux (ตรวจทรัพยากรเครื่อง + ติดตั้ง Python/pip/.venv/DB อัตโนมัติ)
 ```bash
-chmod +x scripts/setup.sh
-./scripts/setup.sh
+chmod +x setup.sh
+./setup.sh
 ```
 
-### Windows (PowerShell)
+### Windows (ดับเบิลคลิกหรือรันใน PowerShell/CMD — ติดตั้ง Python 3.12 ผ่าน winget + .venv/DB อัตโนมัติ)
 ```powershell
-.\scripts\setup.ps1
+.\setup.bat
 ```
 
-### Manual Installation
+*(ตรวจสอบทรัพยากรเครื่องอย่างเดียวโดยยังไม่ติดตั้ง: `./setup.sh --check-only` หรือ `.\setup.bat --check-only`)*
+
+### Manual Installation & Quick Start
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate   # Windows: .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
-cp .env.example .env
-alembic upgrade head
+cp .env.example .env        # ใส่ DISCORD_BOT_TOKEN แล้วรันได้เลย
+python3 main.py             # Windows: python main.py (สลับ .venv และรัน migration ให้อัตโนมัติ)
 ```
 
 ---
 
 ## Configuration Guide
 
-คัดลอก `.env.example` เป็น `.env` แล้วกำหนดค่า (ห้าม Commit `.env` หรือไฟล์ Credentials ลง Git):
+บอทรองรับทั้ง `.env` และ `.env.local` โดยสามารถใส่แค่ `DISCORD_BOT_TOKEN` แล้วเปิดบอทเพื่อไปตั้งค่าที่เหลือผ่านคำสั่ง **`/setup wizard`** และ **`/setup gsc-file`** ใน Discord ได้ทันที (ไม่ต้องนั่งกรอกไฟล์เองทุกบรรทัด)
+
+> ห้าม Commit `.env`, `.env.local` หรือไฟล์ในโฟลเดอร์ `credentials/` ลง Git เด็ดขาด
 
 1. **Discord Bot Setup**
    - สร้างแอปที่ [Discord Developer Portal](https://discord.com/developers/applications)
@@ -135,6 +139,7 @@ python -m scripts.backup
 | `/competitor` | `add`, `remove`, `list`, `analyze`, `compare` | สมาชิกใน Guild |
 | `/ai` | `analyze`, `recommend`, `optimize` *(แนะนำเท่านั้น)*, `content-gap`, `summary` | สมาชิกใน Guild |
 | `/task` | `list`, `inspect`, `start`, `fixed`, `dismiss`, `note`, `results` | สมาชิกใน Guild |
+| `/setup` | `wizard`, `gsc-file` (ตั้งค่าผ่าน Discord + ปุ่มสร้าง 5 ห้อง SEO อัตโนมัติ) | Admin Role / Manage Server |
 | `/settings` | `show`, `threshold`, `schedule`, `channel`, `timezone` | Admin Role เท่านั้น |
 | `/sync` | `now` | Admin Role เท่านั้น |
 | `/system` | `health`, `quota`, `jobs` | สมาชิกใน Guild |

@@ -37,6 +37,7 @@ COG_EXTENSIONS: tuple[str, ...] = (
     "cogs.intelligence",
     "cogs.tasks",
     "cogs.admin",
+    "cogs.setup",
 )
 
 
@@ -67,6 +68,40 @@ class MasaruSEOBot(commands.Bot):
 
         # Global slash command error handler
         self.tree.on_error = self.on_app_command_error  # type: ignore[method-assign]
+
+    async def apply_runtime_config_updates(self, updates: dict[str, str]) -> Settings:
+        """Persist updates to .env/.env.local, validate with Pydantic, and live-reload services."""
+        from utils.env_manager import upsert_env_values
+
+        # Validate candidate settings first before writing to disk
+        merged = self.settings.model_dump()
+        for key, val in updates.items():
+            merged[key.lower()] = val
+        new_settings = Settings.model_validate(merged)
+
+        upsert_env_values(updates)
+        self.settings = new_settings
+
+        # Re-initialize dependent services cleanly with new settings
+        self.gsc = SearchConsoleService(new_settings)
+        self.gemini = GeminiService(new_settings)
+        self.crawler = CrawlerService(new_settings)
+        self.indexing = IndexingService(new_settings, self.gsc)
+        self.pagespeed = PageSpeedService(new_settings)
+        self.recommendation_engine = RecommendationEngine(self.gemini)
+        self.competitor_analyzer = CompetitorAnalyzer(self.crawler, self.gemini)
+
+        async with self.db.session() as session:
+            repo = SEORepository(session)
+            await repo.get_or_create_website(
+                name=new_settings.app_name,
+                base_url=new_settings.website_url or "https://unconfigured.invalid",
+                gsc_property=new_settings.gsc_property or None,
+                default_country=new_settings.gsc_default_country,
+                timezone=new_settings.app_timezone,
+            )
+
+        return new_settings
 
     async def setup_hook(self) -> None:
         # Ensure primary website record exists
