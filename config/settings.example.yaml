@@ -1,0 +1,50 @@
+# Example supplemental YAML configuration for MASARU SEO Intelligence Bot
+# Environment variables in .env override values here.
+
+website:
+  # Set WEBSITE_URL and GSC_PROPERTY in .env; do not hardcode unverified URLs.
+  default_country: "tha"
+  timezone: "Asia/Bangkok"
+
+thresholds:
+  ranking_drop_positions: 3.0
+  traffic_drop_percent: 30.0
+  low_ctr_ratio: 0.01
+  min_impressions: 200
+  wrong_url_min_share: 0.50
+  opportunity_min_position: 11.0
+  opportunity_max_position: 20.0
+  alert_cooldown_hours: 24
+
+opportunity_weights:
+  impressions: 0.30
+  position: 0.25
+  ctr_gap: 0.20
+  growth: 0.15
+  priority: 0.10
+
+crawler:
+  max_pages: 200
+  concurrency: 3
+  timeout_seconds: 20
+  delay_seconds: 2.0
+  max_response_bytes: 5242880
+  disallowed_path_prefixes:
+    - "/checkout"
+    - "/cart"
+    - "/account"
+    - "/admin"
+    - "/orders"
+
+scheduling:
+  report_hours: [0, 6, 12, 18]
+  daily_audit_hour: 3
+  weekly_summary_day: "mon"
+  weekly_summary_hour: 9
+
+ai:
+  free_tier_models:
+    - "gemini-2.5-flash"
+    - "gemini-2.5-flash-lite"
+  daily_request_budget: 30
+  max_retries: 2

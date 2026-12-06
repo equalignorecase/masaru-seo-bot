@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+credentials/
+*.json.key
+*service-account*.json
+*credentials*.json
+*oauth-token*.json
+token.json
+
+# Runtime Data & Logs
+data/
+logs/
+*.db
+*.db-wal
+*.db-shm
+backups/
+
+# Testing & Tooling
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local Prompt Spec
+p.txt
