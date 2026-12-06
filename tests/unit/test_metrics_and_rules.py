@@ -158,12 +158,28 @@ def test_rule_engine_detects_ranking_drop_traffic_drop_low_ctr_and_page2() -> No
         _row(query="สว่านไร้สาย", clicks=5, impressions=900, average_position=4.5),
         _row(query="บล็อกไฟฟ้า", clicks=40, impressions=600, average_position=6.0),
     ]
+    cur_kw_url = [
+        _row(
+            query="สว่านไร้สาย",
+            page_url="https://masaru.example.com/collections/cordless-drill",
+            clicks=3,
+            impressions=900,
+            average_position=5.0,
+        ),
+        _row(
+            query="สว่านไร้สาย",
+            page_url="https://masaru.example.com/blogs/news/guide",
+            clicks=0,
+            impressions=100,
+            average_position=8.0,
+        ),
+    ]
     issues = engine.evaluate_search_metrics(
         current_site_rows=cur_site,
         previous_site_rows=prev_site,
         current_kw_rows=cur_kw,
         previous_kw_rows=prev_kw,
-        current_kw_url_rows=[],
+        current_kw_url_rows=cur_kw_url,
         keyword_targets={},
     )
     types = {i.issue_type for i in issues}
@@ -171,6 +187,8 @@ def test_rule_engine_detects_ranking_drop_traffic_drop_low_ctr_and_page2() -> No
     assert IssueType.LOW_CTR.value in types
     assert IssueType.RANKING_DROP.value in types
     assert IssueType.KEYWORD_OPPORTUNITY.value in types
+    low_ctr_issue = next(i for i in issues if i.issue_type == IssueType.LOW_CTR.value)
+    assert low_ctr_issue.affected_url == "https://masaru.example.com/collections/cordless-drill"
 
 
 def test_opportunity_scoring_and_before_after() -> None:

@@ -82,6 +82,24 @@ class SearchConsoleService:
         service = self._get_service()
         return service.searchanalytics().query(siteUrl=property_uri, body=body).execute()
 
+    def _list_sites_sync(self) -> dict[str, Any]:
+        service = self._get_service()
+        return service.sites().list().execute()
+
+    async def verify_connection(self) -> dict[str, Any]:
+        """Verify live GSC credentials and list accessible Search Console properties."""
+        response = await asyncio.to_thread(self._list_sites_sync)
+        entries = response.get("siteEntry") or []
+        properties = [str(e.get("siteUrl", "")) for e in entries if e.get("siteUrl")]
+        configured = (self.settings.gsc_property or "").strip()
+        matched = bool(configured and configured in properties)
+        return {
+            "ok": True,
+            "configured_property": configured,
+            "property_matched": matched,
+            "accessible_properties": properties,
+        }
+
     async def query_search_analytics(
         self,
         *,

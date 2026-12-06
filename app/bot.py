@@ -21,7 +21,7 @@ from services.gemini import GeminiService
 from services.indexing import IndexingService
 from services.pagespeed import PageSpeedService
 from services.search_console import SearchConsoleService
-from ui.buttons import TaskActionButton
+from ui.buttons import AlertAnalyzeButton, TaskActionButton
 from ui.embeds import build_status_embed
 from utils.security import redact_secrets
 
@@ -115,8 +115,8 @@ class MasaruSEOBot(commands.Bot):
                 timezone=self.settings.app_timezone,
             )
 
-        # Register persistent DynamicItem for Task buttons (survives restarts)
-        self.add_dynamic_items(TaskActionButton)
+        # Register persistent DynamicItems for Task & Alert buttons (survive restarts)
+        self.add_dynamic_items(TaskActionButton, AlertAnalyzeButton)
 
         # Load all Cogs
         for ext in COG_EXTENSIONS:
@@ -170,6 +170,7 @@ class MasaruSEOBot(commands.Bot):
         embed: discord.Embed | None = None,
         content: str | None = None,
         file: discord.File | None = None,
+        view: discord.ui.View | None = None,
     ) -> bool:
         """Safely send a message to a Discord text channel."""
         try:
@@ -182,6 +183,8 @@ class MasaruSEOBot(commands.Bot):
                     kwargs["content"] = redact_secrets(content)
                 if file is not None:
                     kwargs["file"] = file
+                if view is not None:
+                    kwargs["view"] = view
                 await channel.send(**kwargs)  # type: ignore[arg-type]
                 return True
         except Exception as exc:

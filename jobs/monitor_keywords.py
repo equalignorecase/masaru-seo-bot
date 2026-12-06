@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING, Any
 from app.constants import COLOR_WARNING
 from database.repositories.seo_repo import SEORepository
 from engine.rule_engine import RuleThresholds, SEORuleEngine
-from ui.embeds import build_status_embed
+from ui.embeds import build_status_embed, severity_color
+from ui.labels import action_hint_for_issue, label_issue_type, label_severity
+from ui.views import SEOAlertView
 from utils.datetime import comparison_windows
 
 if TYPE_CHECKING:
@@ -105,15 +107,18 @@ async def run_monitor_keywords_job(bot: MasaruSEOBot) -> dict[str, Any]:
             )
             if should_notify and alert_channel_id:
                 embed = build_status_embed(
-                    f"SEO ALERT: {item.title}",
+                    f"แจ้งเตือน SEO: {item.title}",
                     item.summary,
-                    color=COLOR_WARNING,
+                    color=severity_color(item.severity) or COLOR_WARNING,
                     fields=[
-                        ("Severity", item.severity.upper(), True),
-                        ("Type", item.issue_type, True),
+                        ("ความเร่งด่วน", label_severity(item.severity), True),
+                        ("ประเภทปัญหา", label_issue_type(item.issue_type), True),
+                        ("ควรทำอะไรต่อ", action_hint_for_issue(item.issue_type), False),
                     ],
                 )
-                sent = await bot.send_to_channel(alert_channel_id, embed=embed)
+                sent = await bot.send_to_channel(
+                    alert_channel_id, embed=embed, view=SEOAlertView(issue.id)
+                )
                 if sent:
                     await repo.log_notification(
                         fingerprint=item.fingerprint,

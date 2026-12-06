@@ -14,7 +14,12 @@ from pydantic import BaseModel, ValidationError
 from app.config import Settings
 from app.constants import FREE_TIER_GEMINI_MODELS
 from database.repositories.seo_repo import SEORepository
-from schemas.analysis import AIAnalysisOutput, CompetitorAIOutput, MetadataSuggestionOutput
+from schemas.analysis import (
+    AIAnalysisOutput,
+    CompetitorAIOutput,
+    ContentGapAIOutput,
+    MetadataSuggestionOutput,
+)
 from utils.rate_limiter import AsyncRateLimiter, CircuitBreaker, CircuitBreakerOpenError
 from utils.security import neutralize_prompt_injection
 from utils.validators import sanitize_untrusted_text
@@ -86,6 +91,20 @@ class GeminiService:
         if path.is_file():
             return path.read_text(encoding="utf-8").strip()
         return "Analyze the provided SEO data accurately in Thai and return valid JSON."
+
+    def _verify_model_sync(self) -> str:
+        client = self._get_client()
+        model_info = client.models.get(model=self.settings.gemini_model)
+        return str(getattr(model_info, "name", self.settings.gemini_model))
+
+    async def verify_connection(self) -> tuple[bool, str]:
+        """Verify Gemini API key and configured model without consuming generation quota."""
+        try:
+            self._ensure_allowed()
+            model_name = await asyncio.to_thread(self._verify_model_sync)
+            return True, f"เชื่อมต่อสำเร็จ (Model: `{model_name}`)"
+        except Exception as exc:
+            return False, str(exc)
 
     def _call_generate_sync(
         self,
@@ -216,4 +235,15 @@ class GeminiService:
             payload=payload,
             schema_cls=CompetitorAIOutput,
             analysis_type="competitor_analysis",
+        )
+
+    async def analyze_content_gap(
+        self, repo: SEORepository, payload: dict[str, Any]
+    ) -> ContentGapAIOutput:
+        return await self.generate_structured(
+            repo=repo,
+            prompt_file="content_gap.txt",
+            payload=payload,
+            schema_cls=ContentGapAIOutput,
+            analysis_type="content_gap",
         )

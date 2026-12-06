@@ -88,3 +88,68 @@ def test_discord_modal_titles_and_labels_within_45_chars() -> None:
                 assert 1 <= len(attr.label) <= 45, (
                     f"{modal_cls.__name__} label too long ({len(attr.label)}): {attr.label}"
                 )
+
+
+def test_oauth_setup_helpers() -> None:
+    from scripts.oauth_setup import build_client_config_from_env, extract_auth_code
+
+    cfg = build_client_config_from_env(
+        client_id="cid-123",
+        client_secret="csec-456",
+        redirect_uri="https://localhost:3000/api/google/callback",
+    )
+    assert cfg["web"]["client_id"] == "cid-123"
+    assert cfg["web"]["redirect_uris"] == ["https://localhost:3000/api/google/callback"]
+
+    with pytest.raises(ValueError):
+        build_client_config_from_env(client_id="", client_secret="x", redirect_uri="http://localhost/")
+
+    assert (
+        extract_auth_code("https://localhost:3000/api/google/callback?code=4/0AfTestCode&scope=x")
+        == "4/0AfTestCode"
+    )
+    assert extract_auth_code("raw-code-123") == "raw-code-123"
+
+    with pytest.raises(ValueError):
+        extract_auth_code("https://localhost:3000/api/google/callback?error=access_denied")
+
+
+async def test_gsc_and_gemini_verify_connection(test_settings: object) -> None:
+    from types import SimpleNamespace
+
+    from app.config import Settings
+    from services.gemini import GeminiService
+    from services.search_console import SearchConsoleService
+
+    assert isinstance(test_settings, Settings)
+
+    fake_sites = SimpleNamespace(
+        list=lambda: SimpleNamespace(
+            execute=lambda: {
+                "siteEntry": [
+                    {"siteUrl": "sc-domain:masaru.example.com", "permissionLevel": "siteRestrictedUser"}
+                ]
+            }
+        )
+    )
+    gsc = SearchConsoleService(test_settings, client=SimpleNamespace(sites=lambda: fake_sites))
+    res = await gsc.verify_connection()
+    assert res["ok"] is True
+    assert res["property_matched"] is True
+
+    fake_models = SimpleNamespace(get=lambda model: SimpleNamespace(name=f"models/{model}"))
+    gemini = GeminiService(test_settings, client=SimpleNamespace(models=fake_models))
+    ok, msg = await gemini.verify_connection()
+    assert ok is True
+    assert "gemini-2.5-flash" in msg
+
+
+def test_help_embed_within_discord_limits() -> None:
+    from ui.embeds import build_help_embed
+
+    for tab in ("daily", "all", "glossary"):
+        embed = build_help_embed(tab)
+        assert len(embed) <= 6000
+        assert len(embed.fields) <= 25
+        for field in embed.fields:
+            assert len(field.value or "") <= 1024

@@ -19,6 +19,7 @@ from app.constants import (
     Severity,
 )
 from schemas.metrics import MetricChange, PeriodComparison
+from ui.labels import label_issue_type, label_severity, label_task_status
 
 
 def _clip(text: str, limit: int) -> str:
@@ -71,38 +72,42 @@ def build_seo_report_embed(
 
     embed = discord.Embed(
         title=_clip(title, DISCORD_EMBED_TITLE_MAX),
-        description=_clip(f"Period: {period_label}", DISCORD_EMBED_DESC_MAX),
+        description=_clip(f"ช่วงเวลา: {period_label}", DISCORD_EMBED_DESC_MAX),
         color=color,
     )
-    embed.add_field(name="Clicks", value=format_change(comparison.clicks), inline=True)
-    embed.add_field(name="Impressions", value=format_change(comparison.impressions), inline=True)
+    embed.add_field(name="จำนวนคลิกเข้าเว็บ (Clicks)", value=format_change(comparison.clicks), inline=True)
+    embed.add_field(name="จำนวนคนเห็นบน Google (Impressions)", value=format_change(comparison.impressions), inline=True)
     embed.add_field(
-        name="Average CTR",
+        name="อัตราคนคลิก (CTR)",
         value=f"{comparison.ctr.current * 100:.2f}%",
         inline=True,
     )
     embed.add_field(
-        name="Average Position",
-        value=f"{comparison.average_position.current:.2f}",
+        name="อันดับเฉลี่ยบน Google",
+        value=f"อันดับ {comparison.average_position.current:.2f}",
         inline=True,
     )
 
     if top_keywords:
         kw_lines = [
-            f"- {k['query']}: Pos {k['average_position']:.1f} | {k['clicks']:,} clicks"
+            f"- `{k['query']}`: อันดับเฉลี่ย {k['average_position']:.1f} | คลิก {k['clicks']:,} ครั้ง"
             for k in top_keywords[:5]
         ]
         embed.add_field(
-            name="Top Keywords",
+            name="คำค้นหายอดนิยม (Top Keywords)",
             value=_clip("\n".join(kw_lines), DISCORD_EMBED_FIELD_VALUE_MAX),
             inline=False,
         )
 
     if issue_counts:
-        issue_lines = [f"- {name}: {count}" for name, count in issue_counts.items() if count > 0]
+        issue_lines = [
+            f"- {label_issue_type(name)}: {count} รายการ"
+            for name, count in issue_counts.items()
+            if count > 0
+        ]
         if issue_lines:
             embed.add_field(
-                name="Detected Issues",
+                name="ประเด็นที่ตรวจพบ (Detected Issues)",
                 value=_clip("\n".join(issue_lines), DISCORD_EMBED_FIELD_VALUE_MAX),
                 inline=False,
             )
@@ -142,22 +147,22 @@ def build_recommendation_embed(
     is_demo: bool = False,
 ) -> discord.Embed:
     """Build the minimal AI SEO Recommendation / Task Embed."""
-    title = f"SEO OPPORTUNITY DETECTED — {task_code}"
+    title = f"คำแนะนำปรับปรุง SEO — {task_code}"
     if is_demo:
         title = f"[DEMO DATA] {title}"
 
     embed = discord.Embed(
         title=_clip(title, DISCORD_EMBED_TITLE_MAX),
         description=_clip(
-            f"**Priority:** {priority} | **Status:** {status}\n"
-            f"**Keyword:** {keyword or '-'}\n"
-            f"**URL:** {affected_url or '-'}\n"
+            f"**ความเร่งด่วน:** {label_severity(priority)} | **สถานะ:** {label_task_status(status)}\n"
+            f"**คำค้นหา (Keyword):** {keyword or '-'}\n"
+            f"**หน้าเว็บที่ต้องแก้ (URL):** {affected_url or '-'}\n"
             f"{metrics_line}",
             DISCORD_EMBED_DESC_MAX,
         ),
         color=COLOR_AI,
     )
-    embed.add_field(name="ปัญหา", value=_clip(problem_summary or "-", 1024), inline=False)
+    embed.add_field(name="ปัญหาที่พบ", value=_clip(problem_summary or "-", 1024), inline=False)
     if current_title:
         embed.add_field(name="Title ปัจจุบัน", value=_clip(current_title, 1024), inline=False)
     if suggested_title:
@@ -176,7 +181,7 @@ def build_recommendation_embed(
         embed.add_field(name="เหตุผล", value=_clip(rationale, 1024), inline=False)
     if additional_recommendations:
         bullets = "\n".join(f"- {item}" for item in additional_recommendations[:5])
-        embed.add_field(name="Additional Recommendations", value=_clip(bullets, 1024), inline=False)
+        embed.add_field(name="คำแนะนำเพิ่มเติม", value=_clip(bullets, 1024), inline=False)
 
     src_label = "Gemini AI" if source == "gemini" else "Rule-based Fallback"
     demo_tag = "[DEMO DATA] | " if is_demo else ""
@@ -209,4 +214,117 @@ def build_status_embed(
             )
     if footer:
         embed.set_footer(text=_clip(footer, 2048))
+    return embed
+
+
+def build_help_embed(tab: str = "daily") -> discord.Embed:
+    """Build a clean, spacious, 3-tab Thai Help Embed ('daily' | 'all' | 'glossary')."""
+    if tab == "all":
+        embed = discord.Embed(
+            title="คำสั่งทั้งหมด — MASARU SEO Bot",
+            description="เลือกพิมพ์ `/` ใน Discord เพื่อดูตัวเลือกย่อยของแต่ละคำสั่งได้ทันที",
+            color=COLOR_INFO,
+        )
+        embed.add_field(
+            name="รายงาน & ภาพรวม",
+            value="`/seo overview`  `/seo report`  `/seo compare`  `/seo status`",
+            inline=False,
+        )
+        embed.add_field(
+            name="คำค้นหา (Keywords)",
+            value=(
+                "`/keyword opportunities`  `/keyword rankings`  `/keyword wrong-url`\n"
+                "`/keyword cannibalization`  `/keyword discover`  `/keyword add`  `/keyword target`\n"
+                "`/keyword list`  `/keyword inspect`  `/keyword history`  `/keyword remove`"
+            ),
+            inline=False,
+        )
+        embed.add_field(
+            name="AI ช่วยวิเคราะห์ & คิดข้อความ",
+            value=(
+                "`/ai recommend`  `/ai optimize`  `/ai analyze`\n"
+                "`/ai content-gap`  `/ai summary`"
+            ),
+            inline=False,
+        )
+        embed.add_field(
+            name="ตรวจเว็บ, Index, ความเร็ว & คู่แข่ง",
+            value=(
+                "`/audit page`  `/audit site`  `/audit issues`  `/audit links`  `/audit metadata`\n"
+                "`/index inspect`  `/index report`  `/index issues`\n"
+                "`/speed test`  `/speed report`  `/speed history`\n"
+                "`/competitor add`  `/competitor list`  `/competitor analyze`  `/competitor compare`"
+            ),
+            inline=False,
+        )
+        embed.add_field(
+            name="งานปรับปรุง & ตั้งค่าระบบ (Admin)",
+            value=(
+                "`/task list`  `/task inspect`  `/task start`  `/task fixed`  `/task results`\n"
+                "`/setup wizard`  `/setup gsc-file`  `/sync now`\n"
+                "`/settings show`  `/settings threshold`  `/system health`  `/system quota`  `/system jobs`"
+            ),
+            inline=False,
+        )
+        embed.set_footer(text="กดปุ่มด้านล่างเพื่อสลับหน้า • แสดงเฉพาะคุณ")
+        return embed
+
+    if tab == "glossary":
+        embed = discord.Embed(
+            title="คำศัพท์ SEO ฉบับเข้าใจง่าย",
+            description="แปลศัพท์ที่บอทใช้ในรายงานและแจ้งเตือนเป็นภาษาคนทำร้านออนไลน์",
+            color=COLOR_INFO,
+        )
+        embed.add_field(
+            name="Clicks (จำนวนคลิก)",
+            value="จำนวนครั้งที่ลูกค้ากดเข้าเว็บของเราจากหน้าค้นหา Google",
+            inline=False,
+        )
+        embed.add_field(
+            name="Impressions (จำนวนคนเห็น)",
+            value="จำนวนครั้งที่เว็บของเราโผล่ให้ลูกค้าเห็นบนหน้า Google (ถึงจะยังไม่กดเข้าก็ตาม)",
+            inline=False,
+        )
+        embed.add_field(
+            name="CTR (อัตราคนคลิก)",
+            value="เปอร์เซ็นต์ของคนที่เห็นแล้วกดเข้าเว็บ (`คลิก ÷ คนเห็น`) — ถ้าติดหน้าแรกแต่ CTR ต่ำ แปลว่า Title/คำอธิบายยังไม่น่ากด",
+            inline=False,
+        )
+        embed.add_field(
+            name="อันดับเฉลี่ย (Average Position)",
+            value="ตำแหน่งเฉลี่ยบน Google — `1–10` คือหน้าแรก, `11–20` คือหน้า 2 (เลขยิ่งน้อยยิ่งดี)",
+            inline=False,
+        )
+        embed.add_field(
+            name="Wrong Landing Page & Cannibalization",
+            value=(
+                "**ติดอันดับผิดหน้า**: Google ดันหน้าบทความขึ้นแทนหน้าขายสินค้า\n"
+                "**หลายหน้าแย่งอันดับ**: หลายหน้าในเว็บเดียวกันแข่งกันเองบนคำค้นหาเดียว"
+            ),
+            inline=False,
+        )
+        embed.set_footer(text="กดปุ่มด้านล่างเพื่อสลับหน้า • แสดงเฉพาะคุณ")
+        return embed
+
+    # Default tab: 'daily' — clean, spacious, readable in 5 seconds
+    embed = discord.Embed(
+        title="คู่มือใช้งาน MASARU SEO Bot",
+        description=(
+            "**6 คำสั่งที่ใช้จริงทุกวัน**\n\n"
+            "`/seo overview`\n"
+            "ดูยอดคลิก คนเห็น และกราฟรวมของร้าน\n\n"
+            "`/ai recommend`\n"
+            "ให้ AI วิเคราะห์ปัญหาล่าสุด พร้อมคิด Title/คำอธิบายใหม่ให้คัดลอกไปใส่ Shopify\n\n"
+            "`/keyword opportunities`\n"
+            "ดูคำค้นหาที่ใกล้ขึ้นหน้าแรก หรือคนเห็นเยอะแต่ยังไม่คลิก\n\n"
+            "`/audit site`\n"
+            "สแกนหาปัญหาหน้าเว็บ (Title หาย, ลิงก์เสีย, หน้าโหลดช้า)\n\n"
+            "`/task list`\n"
+            "ดูรายการงานที่ต้องแก้ และผลเปรียบเทียบหลังแก้ 7 / 14 / 28 วัน\n\n"
+            "`/sync now`\n"
+            "ดึงข้อมูลใหม่จาก Google Search Console และตรวจปัญหาทันที *(Admin)*"
+        ),
+        color=COLOR_INFO,
+    )
+    embed.set_footer(text="บอทช่วยวิเคราะห์และแนะนำเท่านั้น ไม่แก้ไขหน้าเว็บ Shopify โดยอัตโนมัติ")
     return embed

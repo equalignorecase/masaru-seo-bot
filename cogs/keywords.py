@@ -17,6 +17,7 @@ from engine.keyword_analyzer import discover_interesting_keywords, summarize_key
 from engine.opportunity_engine import find_keyword_opportunities
 from engine.url_analyzer import analyze_wrong_landing_page
 from ui.embeds import build_status_embed
+from ui.labels import label_opportunity_type
 from utils.datetime import comparison_windows
 
 if TYPE_CHECKING:
@@ -304,15 +305,15 @@ class KeywordCog(commands.Cog):
             )
 
         lines = [
-            f"**{idx}. `{o.query}`** — Score {o.opportunity_score}/100 ({o.opportunity_type})\n"
+            f"**{idx}. `{o.query}`** — คะแนนโอกาส {o.opportunity_score}/100 ({label_opportunity_type(o.opportunity_type)})\n"
             f"   {o.rationale}"
             for idx, o in enumerate(opps, start=1)
         ]
         embed = build_status_embed(
-            "Top Keyword Opportunities",
-            "\n".join(lines) if lines else "ยังไม่พบ Keyword ที่ผ่านเกณฑ์ Impressions ขั้นต่ำ",
+            "คำค้นหาที่น่าดันอันดับ (Top Keyword Opportunities)",
+            "\n".join(lines) if lines else "ยังไม่พบคำค้นหาที่ผ่านเกณฑ์จำนวนการมองเห็นขั้นต่ำ",
             color=COLOR_SUCCESS,
-            footer="Opportunity Score คำนวณจาก Impressions, Position, CTR Gap, Growth และ Priority (ไม่ใช่ Google Ranking Score)",
+            footer="คะแนนโอกาสคำนวณจากจำนวนคนเห็น อันดับเฉลี่ย อัตราคลิก และการเติบโต (ไม่ใช่คะแนนจาก Google)",
         )
         await interaction.followup.send(embed=embed)
 
@@ -336,14 +337,14 @@ class KeywordCog(commands.Cog):
             )
             top = summarize_keywords(rows)[:15]
         lines = [
-            f"`{k['query']}` — Pos **{k['average_position']:.1f}** | Clicks {k['clicks']:,} | Imp {k['impressions']:,} | CTR {k['ctr']*100:.2f}%"
+            f"`{k['query']}` — อันดับเฉลี่ย **{k['average_position']:.1f}** | คลิก {k['clicks']:,} | คนเห็น {k['impressions']:,} | อัตราคลิก {k['ctr']*100:.2f}%"
             for k in top
         ]
         embed = build_status_embed(
-            f"Top Keyword Average Positions ({days}d)",
+            f"อันดับคำค้นหายอดนิยม ({days} วันล่าสุด)",
             "\n".join(lines) if lines else "ไม่มีข้อมูล",
             color=COLOR_INFO,
-            footer="Average Position จาก GSC ไม่ใช่ Live Ranking",
+            footer="อันดับเฉลี่ยจาก Google Search Console ไม่ใช่ผลค้นหาสดแบบเรียลไทม์",
         )
         await interaction.followup.send(embed=embed)
 

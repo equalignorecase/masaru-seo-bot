@@ -352,15 +352,32 @@ class SetupWizardView(discord.ui.View):
         else:
             checks.append("❌ Website: ยังไม่ได้ตั้งค่า WEBSITE_URL")
 
-        # 2. GSC config check
-        if s.gsc_configured:
-            checks.append(f"✅ GSC: Credentials พร้อม ({s.gsc_auth_type}) | Property: `{s.gsc_property}`")
+        # 2. Live GSC connection check
+        if s.gsc_configured or s.gsc_oauth_token_path or s.google_application_credentials:
+            try:
+                gsc_res = await self.bot.gsc.verify_connection()
+                props = gsc_res["accessible_properties"]
+                if gsc_res["property_matched"]:
+                    checks.append(
+                        f"✅ GSC: เชื่อมต่อสำเร็จ ({s.gsc_auth_type}) | Property: `{s.gsc_property}`"
+                    )
+                else:
+                    sample = ", ".join(f"`{p}`" for p in props[:5]) or "(ไม่พบ Property)"
+                    checks.append(
+                        f"⚠️ GSC: Auth ผ่าน แต่ `GSC_PROPERTY` ไม่ตรงกับสิทธิ์ที่มี\n"
+                        f"   Properties ที่เข้าถึงได้: {sample}"
+                    )
+            except Exception as exc:
+                checks.append(f"❌ GSC: เชื่อมต่อไม่สำเร็จ ({exc})")
         else:
-            checks.append("❌ GSC: ยังไม่ครบ (ต้องตั้ง GSC_PROPERTY และอัปโหลดไฟล์ผ่าน `/setup gsc-file`)")
+            checks.append(
+                "❌ GSC: ยังไม่ตั้งค่า Credentials (รัน `python3 -m scripts.oauth_setup` หรือ `/setup gsc-file`)"
+            )
 
-        # 3. Gemini config check
+        # 3. Live Gemini API check
         if s.gemini_configured:
-            checks.append(f"✅ Gemini AI: Key พร้อม | Model: `{s.gemini_model}`")
+            ok_gem, detail = await self.bot.gemini.verify_connection()
+            checks.append(f"{'✅' if ok_gem else '❌'} Gemini AI: {detail}")
         else:
             checks.append("⚠️ Gemini AI: ยังไม่ได้ใส่ GEMINI_API_KEY (ระบบจะใช้ Rule-based Fallback)")
 

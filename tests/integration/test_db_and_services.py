@@ -80,6 +80,26 @@ async def test_db_upsert_dedup_notifications_and_task_transitions(db_manager: Da
         assert len(fetched) == 1
         assert fetched[0].clicks == 15
 
+        # Dominant URL lookup for keyword
+        await repo.upsert_daily_metrics(
+            [
+                {
+                    **row,
+                    "aggregation_level": "keyword_url",
+                    "page_url": "https://masaru.example.com/collections/drill",
+                    "impressions": 800,
+                },
+                {
+                    **row,
+                    "aggregation_level": "keyword_url",
+                    "page_url": "https://masaru.example.com/blogs/news/a",
+                    "impressions": 150,
+                },
+            ]
+        )
+        dom = await repo.get_dominant_url_for_keyword(site.id, "สว่านไร้สาย")
+        assert dom == "https://masaru.example.com/collections/drill"
+
         # Notification deduplication
         assert await repo.should_send_notification("fp1", "hashA", cooldown_hours=24) is True
         await repo.log_notification(

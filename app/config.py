@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     google_application_credentials: str = ""
     gsc_oauth_client_secrets_path: str = ""
     gsc_oauth_token_path: str = ""
+    google_gsc_client_id: str = ""
+    google_gsc_client_secret: str = ""
+    google_gsc_redirect_uri: str = "http://localhost:8080/"
     gsc_default_country: str = "tha"
 
     # Google Gemini AI

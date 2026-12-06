@@ -380,6 +380,36 @@ class SEORepository:
         )
         return list((await self.session.execute(stmt)).scalars().all())
 
+    async def get_dominant_url_for_keyword(
+        self, website_id: int, query: str, *, days: int = 28
+    ) -> str | None:
+        """Return the page URL with the highest total impressions for a keyword in recent GSC data."""
+        latest = await self.get_latest_metric_date(website_id, "keyword_url")
+        if latest is None:
+            return None
+        start_d = latest - timedelta(days=max(1, days) - 1)
+        stmt = (
+            select(
+                SearchMetricDaily.page_url,
+                func.sum(SearchMetricDaily.impressions).label("total_imp"),
+            )
+            .where(
+                and_(
+                    SearchMetricDaily.website_id == website_id,
+                    SearchMetricDaily.aggregation_level == "keyword_url",
+                    SearchMetricDaily.query == query.strip(),
+                    SearchMetricDaily.metric_date >= start_d,
+                    SearchMetricDaily.metric_date <= latest,
+                    SearchMetricDaily.page_url != "",
+                )
+            )
+            .group_by(SearchMetricDaily.page_url)
+            .order_by(desc("total_imp"))
+            .limit(1)
+        )
+        row = (await self.session.execute(stmt)).first()
+        return str(row[0]) if row and row[0] else None
+
     # --- Sync Runs ---
 
     async def create_sync_run(

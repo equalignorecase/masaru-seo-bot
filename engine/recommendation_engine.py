@@ -9,7 +9,14 @@ from typing import Any
 from app.constants import IssueType
 from database.repositories.seo_repo import SEORepository
 from engine.keyword_analyzer import classify_intent_heuristic
-from schemas.analysis import AIAnalysisOutput, MetadataSuggestionOutput, MetadataVariant
+from schemas.analysis import (
+    AIAnalysisOutput,
+    ContentGapAIOutput,
+    ContentGapArticleIdea,
+    MetadataSuggestionOutput,
+    MetadataVariant,
+    PageImprovementIdea,
+)
 from schemas.recommendations import RecommendationBundle
 from services.gemini import GeminiService, GeminiUnavailableError, compute_input_hash
 from utils.validators import classify_shopify_page_type
@@ -257,5 +264,76 @@ class RecommendationEngine:
                 keyword=str(payload.get("keyword", "")),
                 current_title=str(payload.get("current_title", "")),
                 current_description=str(payload.get("current_description", "")),
+            )
+            return fb, "rule_based"
+
+    async def analyze_content_gap(
+        self,
+        repo: SEORepository,
+        website_id: int,
+        payload: dict[str, Any],
+        *,
+        use_cache: bool = True,
+    ) -> tuple[ContentGapAIOutput, str]:
+        input_hash = compute_input_hash("content_gap", payload)
+        if use_cache:
+            cached = await repo.get_cached_ai_analysis(input_hash)
+            if cached is not None:
+                return (
+                    ContentGapAIOutput.model_validate_json(cached.response_json),
+                    "rule_based" if cached.is_fallback else "gemini",
+                )
+
+        try:
+            out = await self.gemini.analyze_content_gap(repo, payload)
+            await repo.save_ai_analysis(
+                website_id,
+                model_name=self.gemini.settings.gemini_model,
+                input_hash=input_hash,
+                analysis_type="content_gap",
+                response_dict=out.model_dump(),
+                is_fallback=False,
+            )
+            return out, "gemini"
+        except GeminiUnavailableError:
+            opps = list(payload.get("opportunities") or [])
+            top_kws = [str(o.get("query", "")) for o in opps[:5]]
+            page_ideas = [
+                PageImprovementIdea(
+                    page_url=str(o.get("page_url") or "-"),
+                    target_keyword=str(o.get("query", "")),
+                    recommended_additions=[
+                        "ปรับ SEO Title และ Meta Description ให้ชัดเจนตรงกับความต้องการผู้ซื้อ",
+                        "เพิ่มตารางเปรียบเทียบสเปก/จุดเด่น และคำถามที่พบบ่อย (FAQ) ในหน้าสินค้าหรือหมวดหมู่",
+                    ],
+                    expected_benefit="ช่วยให้หน้าเว็บน่าคลิกมากขึ้นและตรง Search Intent ยิ่งขึ้น",
+                )
+                for o in opps[:3]
+            ]
+            article_ideas = [
+                ContentGapArticleIdea(
+                    title=f"คู่มือเลือกซื้อ {top_kws[0]} ให้เหมาะกับงานช่าง" if top_kws else "คู่มือเลือกเครื่องมือช่างไร้สาย",
+                    target_keywords=top_kws[:3],
+                    search_intent="commercial",
+                    suggested_h2_topics=[
+                        "วิธีเลือกกำลังไฟและแรงบิดให้เหมาะกับงาน",
+                        "เปรียบเทียบรุ่นยอดนิยมและการดูแลรักษา",
+                    ],
+                    why_important="กลุ่มคำค้นหานี้มีคนค้นหาสูงแต่ยังได้อัตราคลิกต่ำ",
+                )
+            ]
+            fb = ContentGapAIOutput(
+                executive_summary=(
+                    f"พบโอกาสสำคัญ {len(opps)} คำค้นหา โดยเฉพาะกลุ่มที่ติดหน้าแรกแต่ CTR ต่ำ "
+                    "ควรเร่งปรับ Title/คำอธิบาย และเพิ่มเนื้อหาช่วยตัดสินใจซื้อบนหน้าสินค้าและหมวดหมู่"
+                ),
+                priority_actions=[
+                    f"เร่งปรับหน้าสำหรับคำค้นหา `{kw}` ที่มีจำนวนคนเห็นสูงแต่ยังคลิกน้อย"
+                    for kw in top_kws[:3]
+                ],
+                page_improvements=page_ideas,
+                new_article_ideas=article_ideas,
+                confidence="low",
+                limitations=["สร้างจาก Rule-based Fallback เนื่องจาก Gemini AI ไม่พร้อมใช้งานหรือเกินโควตา"],
             )
             return fb, "rule_based"

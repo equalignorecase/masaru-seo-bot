@@ -169,18 +169,25 @@ class AdminCog(commands.Cog):
                 await interaction.followup.send(f"ซิงค์ข้อมูล GSC ล้มเหลว: {exc}", ephemeral=True)
                 return
 
+        # Immediately run deterministic Rule Engine so issues populate without waiting 6h
+        from jobs.monitor_keywords import run_monitor_keywords_job
+
+        rule_res = await run_monitor_keywords_job(self.bot)
+
         embed = build_status_embed(
-            "GSC Sync Completed",
-            f"ซิงค์ข้อมูลช่วง `{start_d}` ถึง `{end_d}` สำเร็จ",
+            "ดึงข้อมูล Google Search Console และวิเคราะห์เสร็จแล้ว",
+            f"อัปเดตข้อมูลช่วง `{start_d}` ถึง `{end_d}` เรียบร้อย",
             color=COLOR_SUCCESS,
             fields=[
-                ("Rows Fetched", str(res["rows_fetched"]), True),
-                ("Rows Upserted", str(res["rows_upserted"]), True),
+                ("ข้อมูลที่ดึงได้", f"{res['rows_fetched']:,} แถว", True),
+                ("บันทึก/อัปเดต", f"{res['rows_upserted']:,} แถว", True),
                 (
-                    "Latest Available Date",
-                    res["latest_data_date"].isoformat() if res["latest_data_date"] else "N/A",
+                    "ข้อมูลล่าสุดถึงวันที่",
+                    res["latest_data_date"].isoformat() if res["latest_data_date"] else "ไม่มีข้อมูล",
                     True,
                 ),
+                ("ประเด็น SEO ที่พบ", f"{rule_res.get('issues', 0)} รายการ", True),
+                ("ส่งแจ้งเตือนแล้ว", f"{rule_res.get('alerts_sent', 0)} รายการ", True),
             ],
         )
         await interaction.followup.send(embed=embed)

@@ -15,6 +15,7 @@ from database.models.tasks import TaskBaseline, TaskNote, TaskPerformanceReview
 from database.repositories.seo_repo import SEORepository
 from ui.buttons import handle_mark_task_fixed
 from ui.embeds import build_status_embed
+from ui.labels import label_issue_type, label_severity, label_task_status
 from ui.views import SEOTaskView
 from utils.datetime import format_local
 
@@ -71,11 +72,12 @@ class TaskCog(commands.Cog):
             )
 
         lines = [
-            f"- **`{t.task_code}`** [{t.status.upper()} | {t.severity}] {t.keyword or t.issue_type}"
+            f"- **`{t.task_code}`** [{label_task_status(t.status)} | {label_severity(t.severity)}] "
+            f"{t.keyword or label_issue_type(t.issue_type)}"
             for t in tasks
         ]
         embed = build_status_embed(
-            f"SEO Tasks ({status})",
+            f"รายการงาน SEO ({label_task_status(status) if status != 'all' else 'ทั้งหมด'})",
             "\n".join(lines) if lines else "ไม่มีรายการงาน SEO ในสถานะนี้",
             color=COLOR_INFO,
         )

@@ -79,16 +79,36 @@ class SEORuleEngine:
                         severity=Severity.CRITICAL.value,
                         fingerprint=make_fingerprint(IssueType.TRAFFIC_DROP.value, url="SITE"),
                         state_hash=make_state_hash({"bucket": int(click_change.percentage_change // 10)}),
-                        title="Traffic ลดลงอย่างมีนัยสำคัญ",
+                        title="ยอดคนคลิกเข้าเว็บลดลงมาก",
                         summary=(
-                            f"Clicks รวมลดลง {click_change.percentage_change:.1f}% "
-                            f"({prev_site.clicks:,} → {cur_site.clicks:,})"
+                            f"ยอดคลิกเข้าเว็บรวมลดลง {abs(click_change.percentage_change):.1f}% "
+                            f"(จาก {prev_site.clicks:,} เหลือ {cur_site.clicks:,} คลิก)"
                         ),
                         affected_url="SITE",
                         evidence=evidence,
                         confidence="medium" if cur_site.has_preliminary_data else "high",
                     )
                 )
+
+        # Build map of dominant ranking URL per keyword from keyword_url rows
+        kw_url_impressions: dict[str, dict[str, int]] = {}
+        rows_by_kw: dict[str, list[Any]] = {}
+        for row in current_kw_url_rows:
+            q = getattr(row, "query", "")
+            u = getattr(row, "page_url", "")
+            if q and u:
+                kw_url_impressions.setdefault(q, {})
+                kw_url_impressions[q][u] = kw_url_impressions[q].get(u, 0) + int(
+                    getattr(row, "impressions", 0)
+                )
+            if q in keyword_targets:
+                rows_by_kw.setdefault(q, []).append(row)
+
+        dominant_url_by_kw = {
+            q: max(u_map.items(), key=lambda kv: kv[1])[0]
+            for q, u_map in kw_url_impressions.items()
+            if u_map
+        }
 
         # 2. Keyword-level Rules (Ranking Drop, Low CTR, Keyword Opportunity)
         cur_kws = {k["query"]: k for k in summarize_keywords(current_kw_rows)}
@@ -98,6 +118,8 @@ class SEORuleEngine:
             impressions = cur["impressions"]
             if impressions < self.t.min_impressions:
                 continue
+
+            dominant_url = dominant_url_by_kw.get(query)
 
             prev = prev_kws.get(query)
             if prev and prev["impressions"] >= self.t.min_impressions:
@@ -109,6 +131,7 @@ class SEORuleEngine:
                         "drop": round(pos_drop, 2),
                         "impressions": impressions,
                         "clicks": cur["clicks"],
+                        "ranking_url": dominant_url,
                     }
                     sev = Severity.CRITICAL.value if pos_drop >= 6.0 else Severity.HIGH.value
                     issues.append(
@@ -117,12 +140,13 @@ class SEORuleEngine:
                             severity=sev,
                             fingerprint=make_fingerprint(IssueType.RANKING_DROP.value, keyword=query),
                             state_hash=make_state_hash({"pos_bucket": int(cur["average_position"])}),
-                            title=f"อันดับเฉลี่ยลดลง: {query}",
+                            title=f"อันดับบน Google ตกลง: {query}",
                             summary=(
-                                f"Average Position แย่ลง {pos_drop:.1f} ตำแหน่ง "
-                                f"({prev['average_position']:.1f} → {cur['average_position']:.1f})"
+                                f"คำค้นหา `{query}` อันดับเฉลี่ยตกลง {pos_drop:.1f} อันดับ "
+                                f"(จากอันดับ {prev['average_position']:.1f} → {cur['average_position']:.1f} | คนเห็น {impressions:,} ครั้ง)"
                             ),
                             keyword=query,
+                            affected_url=dominant_url,
                             evidence=evidence,
                             confidence="high",
                         )
@@ -135,6 +159,7 @@ class SEORuleEngine:
                     "ctr": cur["ctr"],
                     "impressions": impressions,
                     "clicks": cur["clicks"],
+                    "ranking_url": dominant_url,
                 }
                 issues.append(
                     DetectedIssueSchema(
@@ -142,12 +167,13 @@ class SEORuleEngine:
                         severity=Severity.HIGH.value,
                         fingerprint=make_fingerprint(IssueType.LOW_CTR.value, keyword=query),
                         state_hash=make_state_hash({"ctr_bucket": round(cur["ctr"], 3)}),
-                        title=f"CTR ต่ำบนหน้าแรก: {query}",
+                        title=f"คนเห็นเยอะแต่ยังไม่คลิก: {query}",
                         summary=(
-                            f"Average Position {cur['average_position']:.1f} แต่ CTR "
-                            f"{cur['ctr'] * 100:.2f}% (Impressions {impressions:,})"
+                            f"คำค้นหา `{query}` ติดหน้าแรก Google (อันดับเฉลี่ย {cur['average_position']:.1f}) "
+                            f"มีคนเห็น {impressions:,} ครั้ง แต่คลิกแค่ {cur['clicks']:,} ครั้ง (CTR {cur['ctr'] * 100:.2f}%)"
                         ),
                         keyword=query,
+                        affected_url=dominant_url,
                         evidence=evidence,
                         confidence="high",
                     )
@@ -160,6 +186,7 @@ class SEORuleEngine:
                     "impressions": impressions,
                     "clicks": cur["clicks"],
                     "ctr": cur["ctr"],
+                    "ranking_url": dominant_url,
                 }
                 issues.append(
                     DetectedIssueSchema(
@@ -167,23 +194,19 @@ class SEORuleEngine:
                         severity=Severity.INFO.value,
                         fingerprint=make_fingerprint(IssueType.KEYWORD_OPPORTUNITY.value, keyword=query),
                         state_hash=make_state_hash({"pos_bucket": int(cur["average_position"])}),
-                        title=f"โอกาสหน้า 2: {query}",
+                        title=f"ใกล้ขึ้นหน้าแรก Google (หน้า 2): {query}",
                         summary=(
-                            f"อยู่ตำแหน่งเฉลี่ย {cur['average_position']:.1f} "
-                            f"มี {impressions:,} impressions เหมาะแก่การปรับปรุง Content/Internal Link"
+                            f"คำค้นหา `{query}` อยู่อันดับเฉลี่ย {cur['average_position']:.1f} "
+                            f"มีคนเห็น {impressions:,} ครั้ง เหมาะแก่การปรับเนื้อหา/ลิงก์ภายในเพื่อดันขึ้นหน้าแรก"
                         ),
                         keyword=query,
+                        affected_url=dominant_url,
                         evidence=evidence,
                         confidence="medium",
                     )
                 )
 
         # 3. Wrong Landing Page for configured keyword targets
-        rows_by_kw: dict[str, list[Any]] = {}
-        for row in current_kw_url_rows:
-            q = getattr(row, "query", "")
-            if q in keyword_targets:
-                rows_by_kw.setdefault(q, []).append(row)
 
         for query, target_url in keyword_targets.items():
             res = analyze_wrong_landing_page(
@@ -211,11 +234,11 @@ class SEORuleEngine:
                             url=res["dominant_url"],
                         ),
                         state_hash=make_state_hash({"dominant": res["dominant_url"]}),
-                        title=f"Wrong Landing Page: {query}",
+                        title=f"คำค้นหาติดอันดับผิดหน้า: {query}",
                         summary=(
-                            f"URL ที่เด่นคือ {res['dominant_url']} "
-                            f"({res['dominant_impression_share'] * 100:.0f}% impressions) "
-                            f"แทนที่จะเป็น Target URL {res['expected_url']}"
+                            f"Google ดันหน้า {res['dominant_url']} ขึ้นมาแทน "
+                            f"({res['dominant_impression_share'] * 100:.0f}% ของการมองเห็น) "
+                            f"แทนที่จะเป็นหน้าเป้าหมาย {res['expected_url']}"
                         ),
                         keyword=query,
                         affected_url=res["dominant_url"],

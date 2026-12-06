@@ -14,6 +14,7 @@ from database.repositories.seo_repo import SEORepository
 from engine.rule_engine import SEORuleEngine
 from services.sitemap import SitemapService
 from ui.embeds import build_status_embed
+from ui.labels import label_severity
 from utils.security import SSRFError
 from utils.validators import extract_domain
 
@@ -146,10 +147,12 @@ class AuditCog(commands.Cog):
             repo = SEORepository(session)
             website = await repo.get_primary_website()
             issues = await repo.list_open_issues(website.id, limit=15) if website else []
-        lines = [f"- **[{i.severity.upper()}]** {i.title} — {i.summary}" for i in issues]
+        lines = [
+            f"- **[{label_severity(i.severity)}]** {i.title}\n  {i.summary}" for i in issues
+        ]
         embed = build_status_embed(
-            "Open SEO Issues",
-            "\n".join(lines) if lines else "ไม่พบ SEO Issue ที่เปิดอยู่ในขณะนี้",
+            "รายการประเด็น SEO ที่รอแก้ไข",
+            "\n".join(lines) if lines else "ไม่พบประเด็น SEO ที่เปิดอยู่ในขณะนี้",
             color=COLOR_WARNING if lines else COLOR_SUCCESS,
         )
         await interaction.response.send_message(embed=embed)

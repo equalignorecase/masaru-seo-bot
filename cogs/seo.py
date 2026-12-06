@@ -10,13 +10,14 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from app.constants import COLOR_INFO, COLOR_SYSTEM, COLOR_WARNING
+from app.constants import COLOR_SYSTEM, COLOR_WARNING
 from cogs.permissions import guild_only_check
 from database.repositories.seo_repo import SEORepository
 from engine.keyword_analyzer import summarize_keywords
 from engine.performance_analyzer import compare_periods
 from ui.charts import render_seo_trend_chart
-from ui.embeds import build_seo_report_embed, build_status_embed
+from ui.embeds import build_help_embed, build_seo_report_embed, build_status_embed
+from ui.views import HelpCenterView
 from utils.datetime import comparison_windows, local_today
 
 if TYPE_CHECKING:
@@ -212,25 +213,19 @@ class SEOCog(commands.Cog):
         )
         await interaction.response.send_message(embed=embed)
 
-    @seo.command(name="help", description="แสดงรายการคำสั่ง Slash Commands ทั้งหมด")
+    @seo.command(name="help", description="เปิดคู่มือคำสั่งและคำศัพท์ SEO แบบเข้าใจง่าย")
     @guild_only_check()
     async def seo_help(self, interaction: discord.Interaction) -> None:
-        embed = build_status_embed(
-            "คู่มือคำสั่ง MASARU SEO Intelligence Bot",
-            "บอทวิเคราะห์และเสนอแนวทางปรับปรุง SEO สำหรับ Shopify (อ่านและแนะนำเท่านั้น)",
-            color=COLOR_INFO,
-            fields=[
-                ("/seo", "`overview`, `report`, `compare`, `status`, `help`", False),
-                ("/keyword", "`add`, `remove`, `list`, `inspect`, `target`, `history`, `discover`, `opportunities`, `rankings`, `wrong-url`, `cannibalization`", False),
-                ("/audit", "`page`, `site`, `issues`, `links`, `metadata`", False),
-                ("/index & /speed", "`/index inspect|report|issues`, `/speed test|report|history`", False),
-                ("/competitor", "`add`, `remove`, `list`, `analyze`, `compare`", False),
-                ("/ai", "`analyze`, `recommend`, `optimize`, `content-gap`, `summary`", False),
-                ("/task", "`list`, `inspect`, `start`, `fixed`, `dismiss`, `note`, `results`", False),
-                ("Admin Only", "`/setup wizard|gsc-file`, `/settings show|threshold|schedule|channel|timezone`, `/sync now`, `/system health|quota|jobs`", False),
-            ],
+        await interaction.response.send_message(
+            embed=build_help_embed("daily"), view=HelpCenterView("daily"), ephemeral=True
         )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @app_commands.command(name="help", description="เปิดคู่มือคำสั่ง MASARU SEO Bot แบบเข้าใจง่าย")
+    @guild_only_check()
+    async def root_help(self, interaction: discord.Interaction) -> None:
+        await interaction.response.send_message(
+            embed=build_help_embed("daily"), view=HelpCenterView("daily"), ephemeral=True
+        )
 
 
 async def setup(bot: MasaruSEOBot) -> None:

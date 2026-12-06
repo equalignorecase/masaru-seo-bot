@@ -104,8 +104,8 @@ python3 main.py             # Windows: python main.py (สลับ .venv แล
      - นำอีเมลของ Service Account ไปเพิ่มใน Google Search Console Property ด้วยสิทธิ์ **Restricted (Read-only)**
      - ตั้งค่า `GSC_AUTH_TYPE=service_account`, `GOOGLE_APPLICATION_CREDENTIALS=./credentials/gsc-service-account.json`, `GSC_PROPERTY=sc-domain:yourdomain.com` (หรือ URL-prefix property)
    - **แบบ OAuth 2.0 User Credentials**:
-     - ดาวน์โหลด OAuth Desktop Client JSON แล้วรัน `python -m scripts.oauth_setup --client-secrets ./credentials/client_secret.json`
-     - ตั้งค่า `GSC_AUTH_TYPE=oauth` และ `GSC_OAUTH_TOKEN_PATH=./credentials/gsc_oauth_token.json`
+     - แบบใช้ค่าจาก `.env.local` โดยตรง: ใส่ `GOOGLE_GSC_CLIENT_ID`, `GOOGLE_GSC_CLIENT_SECRET`, `GOOGLE_GSC_REDIRECT_URI` แล้วรัน `python3 -m scripts.oauth_setup` (โหมด `--manual` จะเปิดลิงก์ให้ Login แล้ววาง URL ที่ redirect กลับใน Terminal จากนั้นระบบจะบันทึก `credentials/gsc_oauth_token.json` และอัปเดต `.env.local` ให้อัตโนมัติ)
+     - หรือแบบไฟล์ JSON: รัน `python3 -m scripts.oauth_setup --client-secrets ./credentials/client_secret.json`
 3. **Gemini API Setup**
    - สร้าง API Key จาก [Google AI Studio](https://aistudio.google.com/) ใส่ใน `GEMINI_API_KEY`
    - ตั้งค่า `GEMINI_MODEL=gemini-2.5-flash` (หรือ `gemini-2.5-flash-lite`) และ `FREE_TIER_ONLY=true`

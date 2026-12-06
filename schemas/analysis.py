@@ -77,3 +77,27 @@ class CompetitorAIOutput(BaseModel):
     product_content_opportunities: list[str] = Field(default_factory=list)
     confidence: str = "medium"
     limitations: list[str] = Field(default_factory=list)
+
+
+class ContentGapArticleIdea(BaseModel):
+    title: str
+    target_keywords: list[str] = Field(default_factory=list)
+    search_intent: str = "informational"
+    suggested_h2_topics: list[str] = Field(default_factory=list)
+    why_important: str = ""
+
+
+class PageImprovementIdea(BaseModel):
+    page_url: str
+    target_keyword: str
+    recommended_additions: list[str] = Field(default_factory=list)
+    expected_benefit: str = ""
+
+
+class ContentGapAIOutput(BaseModel):
+    executive_summary: str
+    priority_actions: list[str] = Field(default_factory=list)
+    page_improvements: list[PageImprovementIdea] = Field(default_factory=list)
+    new_article_ideas: list[ContentGapArticleIdea] = Field(default_factory=list)
+    confidence: str = "medium"
+    limitations: list[str] = Field(default_factory=list)
