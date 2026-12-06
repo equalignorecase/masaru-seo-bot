@@ -419,7 +419,7 @@ class SetupCog(commands.Cog):
     @setup_group.command(name="wizard", description="เปิดหน้าจอตั้งค่าบอทแบบ Interactive (เห็นเฉพาะคุณ)")
     @admin_role_check()
     async def setup_wizard(self, interaction: discord.Interaction) -> None:
-        # Auto-bind guild ID on first setup and sync commands to this guild immediately
+        # Auto-bind guild ID on first setup, sync to guild, and clear global duplicates
         if interaction.guild_id and not self.bot.settings.discord_guild_id:
             await self.bot.apply_runtime_config_updates(
                 {"DISCORD_GUILD_ID": str(interaction.guild_id)}
@@ -427,6 +427,8 @@ class SetupCog(commands.Cog):
             guild_obj = discord.Object(id=interaction.guild_id)
             self.bot.tree.copy_global_to(guild=guild_obj)
             await self.bot.tree.sync(guild=guild_obj)
+            self.bot.tree.clear_commands(guild=None)
+            await self.bot.tree.sync()
 
         embed = build_setup_status_embed(self.bot)
         view = SetupWizardView(self.bot)

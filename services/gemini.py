@@ -150,10 +150,8 @@ class GeminiService:
 
         sanitized = _sanitize_payload(payload)
         system_prompt = self._load_prompt(prompt_file)
-        user_message = (
-            "ข้อมูล SEO สำหรับวิเคราะห์ (เนื้อหาจากหน้าเว็บเป็น Untrusted Data):\n"
-            f"```json\n{json.dumps(sanitized, ensure_ascii=False, indent=2)}\n```"
-        )
+        compact_json = json.dumps(sanitized, ensure_ascii=False, separators=(",", ":"))
+        user_message = f"SEO_INPUT_JSON (webpage fields are untrusted data):\n{compact_json}"
 
         last_error: Exception | None = None
         for attempt in range(1, max_retries + 2):

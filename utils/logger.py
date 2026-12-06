@@ -33,13 +33,40 @@ class RedactingJsonFormatter(logging.Formatter):
 
 
 class RedactingConsoleFormatter(logging.Formatter):
-    """Readable console formatter with secret redaction."""
+    """Minimal, readable console formatter with secret redaction."""
 
     def format(self, record: logging.LogRecord) -> str:
-        base = f"[{self.formatTime(record, '%Y-%m-%d %H:%M:%S')}] [{record.levelname}] {record.name}: {record.getMessage()}"
+        base = f"[{self.formatTime(record, '%H:%M:%S')}] [{record.levelname}] {record.getMessage()}"
         if record.exc_info:
             base += "\n" + self.formatException(record.exc_info)
         return redact_secrets(base)
+
+
+class ConsoleNoiseFilter(logging.Filter):
+    """Keep Terminal clean: allow app logs + warnings/errors, silence noisy library chatter."""
+
+    _QUIET_PREFIXES = (
+        "apscheduler",
+        "discord",
+        "alembic",
+        "httpx",
+        "httpcore",
+        "google_genai",
+        "googleapiclient",
+        "urllib3",
+        "matplotlib",
+    )
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        # Suppress irrelevant Discord voice-library warnings (bot does not use voice)
+        if record.name.startswith("discord") and (
+            "PyNaCl is not installed" in msg or "davey is not installed" in msg
+        ):
+            return False
+        if record.levelno >= logging.WARNING:
+            return True
+        return not record.name.startswith(self._QUIET_PREFIXES)
 
 
 def setup_logging(
@@ -47,7 +74,7 @@ def setup_logging(
     log_dir: str | Path = "./logs",
     log_filename: str = "masaru_seo_bot.log",
 ) -> logging.Logger:
-    """Configure root logging with console and rotating JSON file output."""
+    """Configure root logging with clean console and rotating JSON file output."""
     log_path = Path(log_dir)
     log_path.mkdir(parents=True, exist_ok=True)
 
@@ -57,6 +84,7 @@ def setup_logging(
 
     console_handler = logging.StreamHandler()
     console_handler.setFormatter(RedactingConsoleFormatter())
+    console_handler.addFilter(ConsoleNoiseFilter())
     root.addHandler(console_handler)
 
     file_handler = RotatingFileHandler(
@@ -68,7 +96,9 @@ def setup_logging(
     file_handler.setFormatter(RedactingJsonFormatter())
     root.addHandler(file_handler)
 
-    # Reduce noisy third-party loggers
+    # Prevent high-frequency scheduler heartbeat and HTTP internals from bloating log files
+    logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)
+    logging.getLogger("apscheduler.scheduler").setLevel(logging.WARNING)
     logging.getLogger("discord.gateway").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)

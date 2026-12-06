@@ -121,14 +121,30 @@ class MasaruSEOBot(commands.Bot):
         # Load all Cogs
         for ext in COG_EXTENSIONS:
             await self.load_extension(ext)
-            logger.info("Loaded cog extension: %s", ext)
+            logger.debug("Loaded cog extension: %s", ext)
+        logger.info("Loaded %d command cogs.", len(COG_EXTENSIONS))
 
-        # Sync slash commands to configured guild (fast) or globally
+        # Sync slash commands to configured guild (fast); clear stale global commands ONCE
         if self.settings.discord_guild_id:
             guild = discord.Object(id=self.settings.discord_guild_id)
             self.tree.copy_global_to(guild=guild)
             await self.tree.sync(guild=guild)
-            logger.info("Synced slash commands to guild %s", self.settings.discord_guild_id)
+
+            async with self.db.session() as session:
+                repo = SEORepository(session)
+                already_cleared = await repo.get_bot_setting("global_commands_cleared")
+
+            if already_cleared != "1":
+                self.tree.clear_commands(guild=None)
+                await self.tree.sync()
+                async with self.db.session() as session:
+                    await SEORepository(session).set_bot_setting("global_commands_cleared", "1")
+                logger.info(
+                    "Synced slash commands to guild %s (cleared global duplicates once)",
+                    self.settings.discord_guild_id,
+                )
+            else:
+                logger.info("Synced slash commands to guild %s", self.settings.discord_guild_id)
         else:
             await self.tree.sync()
             logger.info("Synced slash commands globally")
