@@ -485,6 +485,19 @@ async def test_scheduler_prevents_overlapping_job(
         notify_system_error=lambda _msg: None,
     )
     sched = BotSchedulerManager(fake_bot)  # type: ignore[arg-type]
+    sched.start()
+    try:
+        import inspect
+
+        jobs = sched.scheduler.get_jobs()
+        assert len(jobs) == 4
+        for job in jobs:
+            assert inspect.iscoroutinefunction(job.func), (
+                f"Scheduled job {job.id} must be an async coroutine function, not a sync lambda"
+            )
+    finally:
+        sched.shutdown()
+
     lock = sched._get_lock("test_job")
     await lock.acquire()
     try:

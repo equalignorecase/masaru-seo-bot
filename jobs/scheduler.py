@@ -129,7 +129,8 @@ class BotSchedulerManager:
 
         # Every 6 hours: 00:00, 06:00, 12:00, 18:00 Asia/Bangkok
         self.scheduler.add_job(
-            lambda: self._run_guarded("six_hour_seo_cycle", self._every_6_hours_pipeline),
+            self._run_guarded,
+            args=["six_hour_seo_cycle", self._every_6_hours_pipeline],
             trigger=CronTrigger(hour="0,6,12,18", minute=0, timezone=self.bot.settings.tz),
             id="six_hour_seo_cycle",
             replace_existing=True,
@@ -137,7 +138,8 @@ class BotSchedulerManager:
 
         # Daily at 03:00 Asia/Bangkok
         self.scheduler.add_job(
-            lambda: self._run_guarded("daily_technical_and_review", self._daily_pipeline),
+            self._run_guarded,
+            args=["daily_technical_and_review", self._daily_pipeline],
             trigger=CronTrigger(hour=3, minute=0, timezone=self.bot.settings.tz),
             id="daily_technical_and_review",
             replace_existing=True,
@@ -145,7 +147,8 @@ class BotSchedulerManager:
 
         # Weekly Monday 09:00 Asia/Bangkok
         self.scheduler.add_job(
-            lambda: self._run_guarded("weekly_competitor_and_summary", self._weekly_pipeline),
+            self._run_guarded,
+            args=["weekly_competitor_and_summary", self._weekly_pipeline],
             trigger=CronTrigger(day_of_week="mon", hour=9, minute=0, timezone=self.bot.settings.tz),
             id="weekly_competitor_and_summary",
             replace_existing=True,
